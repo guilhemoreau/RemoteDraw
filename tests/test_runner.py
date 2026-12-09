@@ -305,12 +305,27 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(after, (before[0], before[1], before[2] + 1))
         self.assertNotEqual((self.dir / "cut.svg").read_bytes(), old)
 
+    def test_cut_settings_changed_during_job_rebuild_after(self):
+        r = self.ready("slow")
+        old = (self.dir / "cut.svg").read_bytes()
+        r.plot()
+        wait_for(r, lambda s: (s["progress"] or 0) > 0)
+        r.set_settings({"blade_offset": 0.5})
+        os.environ["FAKE_AXICLI"] = "done"
+        r.pause()
+        wait_for(r, lambda s: s["state"] == "paused")
+        r.cancel()
+        st = wait_for(r, lambda s: s["state"] == "ready" and s["cut_ready"] and not s["background"] and not s["busy"])
+        self.assertNotEqual((self.dir / "cut.svg").read_bytes(), old)
+
     def test_plot_preempts_background(self):
         r = self.runner()
         r.upload("drawing.svg", SVG)
         r.plot()
-        st = wait_for(r, lambda s: s["state"] == "done")
-        self.assertFalse(st["background"])
+        wait_for(r, lambda s: s["state"] == "done")
+        # interrupted preparation resumes once the plot is over
+        st = wait_for(r, lambda s: s["cut_ready"] and not s["background"])
+        self.assertAlmostEqual(st["estimate_s"], 7.234)
 
     def test_cut_waits_for_cut_path(self):
         r = self.runner()

@@ -53,6 +53,7 @@ class Runner:
         self.pause_requested = False
         self.bg_steps = []
         self.bg_gen = 0
+        self.stale = None  # None | "cut" | "full": settings changed while a job ran
         self.settings = settings_mod.load(self.dir / "settings.json")
         self.st = {k: None for k in PERSISTED}
         self.st.update(state="empty", mode="plot", elapsed_base=0, message="", cut_ready=False, cut_message="")
@@ -112,8 +113,12 @@ class Runner:
             changed = {k for k in merged if merged[k] != self.settings[k]}
             self.settings = merged
             settings_mod.save(self.dir / "settings.json", merged)
-            if changed and self.st["state"] in IDLE and self.kind in (None, "background"):
-                self._prepare(full=not changed <= set(settings_mod.CUT_ONLY))
+            if changed:
+                need = "cut" if changed <= set(settings_mod.CUT_ONLY) else "full"
+                if self.st["state"] in IDLE and self.kind in (None, "background"):
+                    self._prepare(full=need == "full")
+                else:
+                    self.stale = "full" if "full" in (need, self.stale) else need
             return dict(merged)
 
     # ---- child processes ---------------------------------------------
@@ -166,6 +171,10 @@ class Runner:
             self._save()
             if kind == "background":
                 self._next_background()
+            elif self.st["state"] in IDLE and (self.stale or not self.st["cut_ready"]):
+                full = self.stale == "full" or not self.digest_svg.exists()
+                self.stale = None
+                self._prepare(full=full)
 
     # ---- background preparation ----------------------------------------
     def _prepare(self, full: bool):
@@ -344,8 +353,6 @@ class Runner:
 
             def done(code, out):
                 self.st["message"] = "" if code == 0 else classify_exit(code, out)[1]
-                if self.st["state"] in IDLE and not self.st["cut_ready"]:
-                    self._prepare(full=True)
 
             self._spawn("task", label, ["--mode", "manual", "--manual_cmd", manual_cmd] + settings_mod.to_args(s), done)
 

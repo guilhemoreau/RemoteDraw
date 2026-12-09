@@ -49,6 +49,8 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;background:#000;borde
 .tools{display:flex;flex-wrap:wrap;gap:24px;align-items:center;padding:8px 0}
 .tools .label{width:146px}
 .row.has-test{grid-template-columns:170px 1fr 72px 40px}
+h2{font-size:13px;font-weight:700;margin:24px 0 4px}
+h2:first-child{margin-top:0}
 .row .test{justify-self:start}
 @media (max-width:560px){
  main{padding:20px 16px 48px}
@@ -67,12 +69,13 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;background:#000;borde
 <header><h1>AxiDraw</h1><span id="status">…</span></header>
 <hr>
 <nav role="tablist">
- <button role="tab" id="tab-plot" aria-selected="true">Plot</button>
- <button role="tab" id="tab-advanced" aria-selected="false">Advanced</button>
+ <button role="tab" id="tab-plot" data-tab="plot">Plot</button>
+ <button role="tab" id="tab-cut" data-tab="cut">Cut</button>
+ <button role="tab" id="tab-advanced" data-tab="advanced">Advanced</button>
 </nav>
 <hr>
 
-<section id="sec-plot">
+<section id="sec-job">
  <div class="top">
   <div id="frame" tabindex="0" aria-label="Drop SVG or choose file">
    <span id="drop">Drop SVG or choose file</span>
@@ -81,14 +84,14 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;background:#000;borde
   <div class="info">
    <p id="fname"></p>
    <p id="size" class="meta"></p>
+   <p id="stats" class="meta"></p>
    <p id="estimate" class="meta"></p>
    <button class="text" id="replace" hidden>Replace file</button>
   </div>
  </div>
  <input type="file" id="file" accept=".svg,image/svg+xml" hidden>
-
  <div class="actions">
-  <button class="primary" id="b-plot" hidden>Plot</button>
+  <button class="primary" id="b-run" hidden>Plot</button>
   <button id="b-pause" hidden>Pause</button>
   <button class="primary" id="b-resume" hidden>Resume</button>
   <button id="b-cancel" hidden>Cancel</button>
@@ -99,10 +102,11 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;background:#000;borde
  </div>
  <p id="msg" class="meta" role="status"></p>
  <hr>
- <div id="basic"></div>
+ <div id="sec-plot"></div>
+ <div id="sec-cut" hidden></div>
  <hr>
  <div class="tools">
-  <span class="label">Pen</span>
+  <span class="label" id="tool-label">Pen</span>
   <button class="text manual" data-cmd="pen_up">Up</button>
   <button class="text manual" data-cmd="pen_down">Down</button>
   <button class="text manual" data-cmd="motors_off">Motors off</button>
@@ -111,7 +115,9 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;background:#000;borde
 </section>
 
 <section id="sec-advanced" hidden>
- <div id="adv"></div>
+ <h2>Pen</h2><div id="adv-pen"></div>
+ <h2>Cutting</h2><div id="adv-cut"></div>
+ <h2>Machine</h2><div id="adv-machine"></div>
  <hr>
  <button class="text" id="reset">Reset to defaults</button>
 </section>
@@ -119,30 +125,46 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;background:#000;borde
 
 <script>
 "use strict";
-const DEFAULTS={speed_pendown:25,speed_penup:75,accel:75,model:1,copies:1,page_delay:15,pen_pos_up:60,pen_pos_down:30,pen_rate_raise:75,pen_rate_lower:50,pen_delay_up:0,pen_delay_down:0,const_speed:false,reordering:0,auto_rotate:true,penlift:1};
-const BASIC=[
- ["speed_pendown","Drawing speed","range",1,100],
- ["speed_penup","Travel speed","range",1,100],
- ["accel","Acceleration","range",1,100],
- ["model","Model","select",[[1,"A4 / V3 / SE-A4"],[2,"A3 / V3 / SE-A3"],[3,"V3 XLX"],[4,"MiniKit"],[5,"SE/A1"],[6,"SE/A2"],[7,"V3/B6"]]],
- ["copies","Copies","number",0,999,"0 = continuous"],
- ["page_delay","Delay between copies","number",0,3600,"Seconds"],
-];
-const ADVANCED=[
- ["pen_pos_up","Pen up height","range",0,100,null,"pen_up"],
- ["pen_pos_down","Pen down height","range",0,100,null,"pen_down"],
- ["pen_rate_raise","Raise speed","range",1,100],
- ["pen_rate_lower","Lower speed","range",1,100],
- ["pen_delay_up","Delay after raise","number",0,5000,"Milliseconds"],
- ["pen_delay_down","Delay after lower","number",0,5000,"Milliseconds"],
- ["const_speed","Constant speed","check"],
- ["reordering","Path order","select",[[0,"Connect adjoining"],[1,"Reorder for speed"],[2,"Reorder and reverse"],[4,"Keep file order"]]],
- ["auto_rotate","Auto-rotate","check"],
- ["penlift","Servo","select",[[1,"Default"],[2,"Standard"],[3,"Narrow-band brushless"]]],
-];
-const WORDS={empty:"No file",ready:"Ready",plotting:"Plotting",paused:"Paused",done:"Done",error:"Error"};
+const DEFAULTS={speed_pendown:25,speed_penup:75,accel:75,model:1,copies:1,page_delay:15,pen_pos_up:60,pen_pos_down:30,pen_rate_raise:75,pen_rate_lower:50,pen_delay_up:0,pen_delay_down:0,const_speed:false,reordering:0,auto_rotate:true,penlift:1,cut_type:"auto",cut_passes:1,cut_speed:15,cut_depth:20,blade_offset:0.25,cut_overlap:2};
+// [key, label, type, a, b, hint, test-as]  type: range | number | float | select | check
+const GROUPS={
+ "sec-plot":[
+  ["speed_pendown","Drawing speed","range",1,100],
+  ["speed_penup","Travel speed","range",1,100],
+  ["accel","Acceleration","range",1,100],
+  ["copies","Copies","number",0,999,"0 = continuous"],
+  ["page_delay","Delay between copies","number",0,3600,"Seconds"],
+ ],
+ "sec-cut":[
+  ["cut_type","Cut","select",[["auto","Shapes and holes"],["shapes","Shapes only"],["holes","Holes only"]],null,"Shapes and holes: inner outlines are holes, cut first."],
+  ["cut_passes","Passes","number",1,10,"More passes for thick card"],
+  ["cut_speed","Cutting speed","range",1,100],
+  ["cut_depth","Knife depth","range",0,100,null,"pen_pos_down"],
+ ],
+ "adv-pen":[
+  ["pen_pos_up","Pen up height","range",0,100,null,"pen_pos_up"],
+  ["pen_pos_down","Pen down height","range",0,100,null,"pen_pos_down"],
+  ["pen_rate_raise","Raise speed","range",1,100],
+  ["pen_rate_lower","Lower speed","range",1,100],
+  ["pen_delay_up","Delay after raise","number",0,5000,"Milliseconds"],
+  ["pen_delay_down","Delay after lower","number",0,5000,"Milliseconds"],
+  ["const_speed","Constant speed","check"],
+  ["reordering","Path order","select",[[0,"Connect adjoining"],[1,"Reorder for speed"],[2,"Reorder and reverse"],[4,"Keep file order"]]],
+ ],
+ "adv-cut":[
+  ["blade_offset","Blade offset","float",0,2,"Millimetres from holder axis to blade tip",null,0.05],
+  ["cut_overlap","Overlap","float",0,20,"Millimetres cut again at the end of each outline",null,0.5],
+ ],
+ "adv-machine":[
+  ["model","Model","select",[[1,"A4 / V3 / SE-A4"],[2,"A3 / V3 / SE-A3"],[3,"V3 XLX"],[4,"MiniKit"],[5,"SE/A1"],[6,"SE/A2"],[7,"V3/B6"]]],
+  ["auto_rotate","Auto-rotate","check"],
+  ["penlift","Servo","select",[[1,"Default"],[2,"Standard"],[3,"Narrow-band brushless"]]],
+ ],
+};
+const WORDS={empty:"No file",ready:"Ready",paused:"Paused",done:"Done",error:"Error"};
+const IDLE=["ready","done","error"];
 const $=id=>document.getElementById(id);
-let S={state:"empty"},settings={...DEFAULTS},pending=false,localMsg="",previewKey="",uploads=0,timer=0,saveTimer=0,dirty={};
+let S={state:"empty"},settings={...DEFAULTS},pending=false,localMsg="",previewKey="",uploads=0,cutBuilds=0,wasCutReady=false,timer=0,saveTimer=0,dirty={},tabName="plot";
 const inputs={};
 
 function api(method,path,body,headers){
@@ -152,37 +174,38 @@ function api(method,path,body,headers){
 }
 
 // ---- settings form ----
+function clampNum(v,a,b,step){v=Math.min(b,Math.max(a,+v||0));return step?Math.round(v/step)*step:Math.round(v)}
 function build(list,host){
- for(const [key,label,type,a,b,hint,test] of list){
-  const row=document.createElement("div");row.className="row";
-  const id="s-"+key,lab=`<label for="${id}">${label}</label>`;
+ for(const [key,label,type,a,b,hint,testAs,step] of list){
+  const row=document.createElement("div");row.className="row wide";
+  const id="s-"+key,lab=`<label for="${id}">${label}</label>`,hintEl=hint?`<small class="hint">${hint}</small>`:"";
+  let set,els;
   if(type==="range"){
+   row.className="row";
    row.innerHTML=`${lab}<input type="range" id="${id}" min="${a}" max="${b}"><input type="number" min="${a}" max="${b}" aria-label="${label}">`;
    const [r,n]=row.querySelectorAll("input");
    r.oninput=()=>{n.value=r.value;change(key,+r.value)};
-   n.onchange=()=>{const v=Math.min(b,Math.max(a,Math.round(+n.value||0)));n.value=r.value=v;change(key,v)};
-   inputs[key]={set:v=>{r.value=n.value=v},els:[r,n]};
-   if(test){const t=document.createElement("button");t.className="text test manual";t.textContent="Test";t.dataset.cmd=test;t.dataset.key=key;row.appendChild(t);row.classList.add("has-test")}
-  }else if(type==="number"){
-   row.className="row wide";
-   row.innerHTML=`${lab}<input type="number" id="${id}" min="${a}" max="${b}">${hint?`<small class="hint">${hint}</small>`:""}`;
+   n.onchange=()=>{const v=clampNum(n.value,a,b);n.value=r.value=v;change(key,v)};
+   set=v=>{r.value=n.value=v};
+   if(testAs){const t=document.createElement("button");t.className="text test manual";t.textContent="Test";t.dataset.cmd="pen_down";t.dataset.key=key;t.dataset.as=testAs;if(testAs==="pen_pos_up")t.dataset.cmd="pen_up";row.appendChild(t);row.classList.add("has-test")}
+  }else if(type==="number"||type==="float"){
+   const st=type==="float"?step:1;
+   row.innerHTML=`${lab}<input type="number" id="${id}" min="${a}" max="${b}" step="${st}">${hintEl}`;
    const n=row.querySelector("input");
-   n.onchange=()=>{const v=Math.min(b,Math.max(a,Math.round(+n.value||0)));n.value=v;change(key,v)};
-   inputs[key]={set:v=>{n.value=v},els:[n]};
+   n.onchange=()=>{const v=+clampNum(n.value,a,b,type==="float"?0.01:0).toFixed(2);n.value=v;change(key,v)};
+   set=v=>{n.value=v};
   }else if(type==="select"){
-   row.className="row wide";
-   row.innerHTML=`${lab}<select id="${id}">${a.map(([v,t])=>`<option value="${v}">${t}</option>`).join("")}</select>`;
-   const s=row.querySelector("select");
-   s.onchange=()=>change(key,+s.value);
-   inputs[key]={set:v=>{s.value=v},els:[s]};
+   row.innerHTML=`${lab}<select id="${id}">${a.map(([v,t])=>`<option value="${v}">${t}</option>`).join("")}</select>${hintEl}`;
+   const s=row.querySelector("select"),numeric=typeof a[0][0]==="number";
+   s.onchange=()=>change(key,numeric?+s.value:s.value);
+   set=v=>{s.value=v};
   }else{
-   row.className="row wide";
    row.innerHTML=`${lab}<input type="checkbox" id="${id}">`;
    const c=row.querySelector("input");
    c.onchange=()=>change(key,c.checked);
-   inputs[key]={set:v=>{c.checked=v},els:[c]};
+   set=v=>{c.checked=v};
   }
-  inputs[key].row=row;host.appendChild(row);
+  inputs[key]={set,row};host.appendChild(row);
  }
 }
 function fill(){for(const k in inputs)inputs[k].set(settings[k]);inputs.page_delay.row.hidden=settings.copies===1}
@@ -200,24 +223,35 @@ function loadSettings(){return api("GET","/api/settings").then(s=>{settings=s;fi
 // ---- state ----
 function fmtDur(s){if(s<60)return"Under 1 min";const m=Math.round(s/60);return m<60?`About ${m} min`:`About ${Math.floor(m/60)} h ${m%60} min`}
 function fmtClock(s){s=Math.max(0,Math.round(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=String(s%60).padStart(2,"0");return h?`${h}:${String(m).padStart(2,"0")}:${x}`:`${m}:${x}`}
+function plural(n,w){return `${n} ${w}${n===1?"":"s"}`}
 function setMsg(t){localMsg=t;$("msg").textContent=t||S.message||""}
 
 function render(){
- const st=S.state,busy=S.busy,hard=busy&&S.busy_label!=="Estimating",lock=pending||hard;
- $("status").textContent=busy?S.busy_label+"…":(WORDS[st]||st);
+ const st=S.state,lock=pending||S.busy,cut=tabName==="cut";
+ const running=st==="plotting"?(S.mode==="cut"?"Cutting":"Plotting"):null;
+ $("status").textContent=S.busy?S.busy_label+"…":(running||WORDS[st]||st);
  const has=st!=="empty";
- $("drop").hidden=has;$("preview").hidden=!has;
- const key=has?`${S.filename}|${S.width_mm}|${S.height_mm}|${uploads}`:"";
- if(has&&key!==previewKey){$("preview").src="/api/file?v="+encodeURIComponent(key)}
- previewKey=key;
+ // preview: original drawing on Plot, knife path on Cut
+ if(S.cut_ready&&!wasCutReady)cutBuilds++;
+ wasCutReady=!!S.cut_ready;
+ const showCut=cut&&has&&S.cut_ready;
+ $("drop").hidden=has&&(!cut||S.cut_ready);
+ $("drop").textContent=!has?"Drop SVG or choose file":S.cut_message||"Preparing cut path…";
+ $("preview").hidden=!(has&&(!cut||S.cut_ready));
+ const key=!has?"":showCut?`cut|${uploads}|${cutBuilds}`:`${S.filename}|${S.width_mm}|${S.height_mm}|${uploads}`;
+ if(has&&key!==previewKey&&!$("preview").hidden){$("preview").src=(showCut?"/api/file?kind=cut&v=":"/api/file?v=")+encodeURIComponent(key);previewKey=key}
  $("fname").textContent=has?S.filename:"";
  $("size").textContent=has&&S.width_mm?`${Math.round(S.width_mm)} × ${Math.round(S.height_mm)} mm`:"";
- $("estimate").textContent=!has?"":S.busy_label==="Estimating"?"Estimating…":S.estimate_s!=null?fmtDur(S.estimate_s):"";
- const canUpload=["empty","ready","done","error"].includes(st);
+ const cs=S.cut_stats;
+ $("stats").textContent=cut&&has&&cs?[cs.shapes&&plural(cs.shapes,"shape"),cs.holes&&plural(cs.holes,"hole"),cs.lines&&plural(cs.lines,"line")].filter(Boolean).join(" · "):"";
+ const est=cut?S.cut_estimate_s:S.estimate_s;
+ $("estimate").textContent=!has?"":est!=null?fmtDur(est):S.background?(cut&&!S.cut_ready?"Preparing cut…":"Estimating…"):"";
+ const canUpload=["empty",...IDLE].includes(st);
  $("replace").hidden=!has||!canUpload;$("replace").disabled=lock;
  $("frame").style.cursor=canUpload&&!lock?"pointer":"default";
- const show=(id,v)=>{$(id).hidden=!v;$(id).disabled=lock};
- show("b-plot",has&&["ready","done","error"].includes(st));
+ const show=(id,v,dis)=>{$(id).hidden=!v;$(id).disabled=lock||!!dis};
+ $("b-run").textContent=cut?"Cut":"Plot";
+ show("b-run",has&&IDLE.includes(st),cut&&!S.cut_ready);
  show("b-pause",st==="plotting");
  show("b-resume",st==="paused");
  show("b-cancel",st==="paused");
@@ -225,6 +259,7 @@ function render(){
  $("progress").hidden=!prog;
  if(prog){const p=S.progress;$("fill").style.width=(p||0)+"%";$("pct").textContent=p!=null?p+" %":"";$("elapsed").textContent=fmtClock(S.elapsed_s)}
  $("msg").textContent=localMsg||S.message||"";
+ $("tool-label").textContent=cut?"Knife":"Pen";
  const manualOff=lock||st==="plotting"||st==="paused";
  document.querySelectorAll(".manual").forEach(b=>b.disabled=manualOff);
  $("reset").disabled=pending;
@@ -233,7 +268,7 @@ function render(){
 function poll(){
  clearTimeout(timer);
  return api("GET","/api/state").then(s=>{S=s;render()}).catch(()=>{$("status").textContent="Offline"}).finally(()=>{
-  timer=setTimeout(poll,(S.state==="plotting"||S.busy||pending)?2000:10000);
+  timer=setTimeout(poll,(S.state==="plotting"||S.busy||S.background||pending)?2000:10000);
  });
 }
 function act(fn){
@@ -242,49 +277,54 @@ function act(fn){
 }
 
 // ---- upload ----
+const canPick=()=>["empty",...IDLE].includes(S.state)&&!pending&&!S.busy;
 function upload(file){
- if(!file)return;
- if(!["empty","ready","done","error"].includes(S.state))return;
+ if(!file||!canPick())return;
  act(()=>api("POST","/api/upload",file,{"X-Filename":encodeURIComponent(file.name)}).then(s=>{uploads++;return s}));
 }
 const frame=$("frame"),picker=$("file");
-const canPick=()=>["empty","ready","done","error"].includes(S.state)&&!pending&&!(S.busy&&S.busy_label!=="Estimating");
 frame.onclick=()=>{if(canPick())picker.click()};
 frame.onkeydown=e=>{if((e.key==="Enter"||e.key===" ")&&canPick()){e.preventDefault();picker.click()}};
 $("replace").onclick=()=>picker.click();
 picker.onchange=()=>{upload(picker.files[0]);picker.value=""};
 ["dragenter","dragover"].forEach(t=>frame.addEventListener(t,e=>{e.preventDefault();if(canPick())frame.classList.add("drag")}));
 ["dragleave","drop"].forEach(t=>frame.addEventListener(t,()=>frame.classList.remove("drag")));
-frame.addEventListener("drop",e=>{e.preventDefault();if(canPick())upload(e.dataTransfer.files[0])});
+frame.addEventListener("drop",e=>{e.preventDefault();upload(e.dataTransfer.files[0])});
 window.addEventListener("dragover",e=>e.preventDefault());
 window.addEventListener("drop",e=>e.preventDefault());
 
 // ---- actions ----
-$("b-plot").onclick=()=>act(()=>api("POST","/api/plot"));
+$("b-run").onclick=()=>act(()=>api("POST",tabName==="cut"?"/api/cut":"/api/plot"));
 $("b-pause").onclick=()=>act(()=>api("POST","/api/pause"));
 $("b-resume").onclick=()=>act(()=>api("POST","/api/resume"));
 $("b-cancel").onclick=()=>act(()=>api("POST","/api/cancel"));
 document.addEventListener("click",e=>{
  const b=e.target.closest(".manual");if(!b)return;
  const body={cmd:b.dataset.cmd};
- if(b.dataset.key)body.settings={[b.dataset.key]:settings[b.dataset.key]};
+ if(b.dataset.key)body.settings={[b.dataset.as]:settings[b.dataset.key]};
+ else if(tabName==="cut"&&b.dataset.cmd==="pen_down")body.settings={pen_pos_down:settings.cut_depth};
  act(()=>api("POST","/api/manual",body));
 });
 $("reset").onclick=()=>{clearTimeout(saveTimer);dirty={};act(()=>api("PUT","/api/settings",DEFAULTS).then(s=>{settings=s;fill()}))};
 
 // ---- tabs ----
 function tab(){
- const adv=location.hash==="#advanced";
- $("sec-plot").hidden=adv;$("sec-advanced").hidden=!adv;
- $("tab-plot").setAttribute("aria-selected",!adv);$("tab-advanced").setAttribute("aria-selected",adv);
+ const h=location.hash.slice(1);
+ tabName=["cut","advanced"].includes(h)?h:"plot";
+ $("sec-job").hidden=tabName==="advanced";$("sec-advanced").hidden=tabName!=="advanced";
+ $("sec-plot").hidden=tabName!=="plot";$("sec-cut").hidden=tabName!=="cut";
+ document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===tabName));
+ render();
 }
-$("tab-plot").onclick=()=>{history.replaceState(null,"",location.pathname);tab()};
-$("tab-advanced").onclick=()=>{location.hash="advanced"};
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
+ if(b.dataset.tab==="plot")history.replaceState(null,"",location.pathname);else history.replaceState(null,"","#"+b.dataset.tab);
+ tab();
+});
 window.addEventListener("hashchange",tab);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});
 
-build(BASIC,$("basic"));build(ADVANCED,$("adv"));tab();
-loadSettings().catch(()=>fill());poll();
+for(const id in GROUPS)build(GROUPS[id],$(id));
+tab();loadSettings().catch(()=>fill());poll();
 </script>
 </body>
 </html>
