@@ -63,7 +63,39 @@ class TestSettings(unittest.TestCase):
             self.assertEqual(json.loads(p.read_text())["accel"], 50)
 
     def test_key_groups_cover_defaults(self):
-        self.assertEqual(set(settings.BASIC_KEYS) | set(settings.ADVANCED_KEYS), set(DEFAULTS))
+        groups = [settings.BASIC_KEYS, settings.CUT_KEYS, settings.ADVANCED_KEYS]
+        self.assertEqual(set().union(*groups), set(DEFAULTS))
+        self.assertEqual(sum(map(len, groups)), len(DEFAULTS))
+        self.assertIn("model", settings.ADVANCED_KEYS)
+
+    def test_cut_defaults(self):
+        self.assertEqual(
+            {k: DEFAULTS[k] for k in ("cut_type", "cut_passes", "cut_speed", "cut_depth", "blade_offset", "cut_overlap")},
+            {"cut_type": "auto", "cut_passes": 1, "cut_speed": 15, "cut_depth": 20, "blade_offset": 0.25, "cut_overlap": 2})
+
+    def test_float_settings(self):
+        self.assertEqual(validate({"blade_offset": 0.5})["blade_offset"], 0.5)
+        self.assertEqual(validate({"blade_offset": 1})["blade_offset"], 1)
+        for bad in ({"blade_offset": 2.5}, {"blade_offset": -0.1}, {"blade_offset": "0.3"}, {"cut_overlap": True}):
+            with self.assertRaises(ValueError, msg=bad):
+                validate(bad)
+
+    def test_cut_type_choice(self):
+        self.assertEqual(validate({"cut_type": "holes"})["cut_type"], "holes")
+        with self.assertRaises(ValueError):
+            validate({"cut_type": "both"})
+
+    def test_to_args_skips_cut_keys(self):
+        args = to_args(DEFAULTS)
+        for k in ("--cut_type", "--cut_passes", "--blade_offset", "--cut_speed"):
+            self.assertNotIn(k, args)
+
+    def test_to_args_cut_mode(self):
+        s = validate({"cut_speed": 12, "cut_depth": 5, "copies": 3, "reordering": 2, "speed_penup": 60})
+        args = to_args(s, "cut")
+        val = lambda k: args[args.index(k) + 1]
+        self.assertEqual((val("--speed_pendown"), val("--pen_pos_down"), val("--copies"), val("--reordering"), val("--speed_penup")),
+                         ("12", "5", "1", "4", "60"))
 
 
 if __name__ == "__main__":

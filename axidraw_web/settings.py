@@ -3,7 +3,8 @@ import json
 import os
 from pathlib import Path
 
-# key: (kind, allowed, default). kind "int" uses (min, max) or a tuple of values; "bool" flags.
+# key: (kind, allowed, default). "int"/"float": (min, max); "choice": allowed values; "bool": flag.
+# Keys starting with "cut_" or "blade_" belong to cut mode and are never passed to axicli directly.
 SPEC = {
     "speed_pendown": ("int", (1, 100), 25),
     "speed_penup": ("int", (1, 100), 75),
@@ -21,11 +22,19 @@ SPEC = {
     "reordering": ("choice", (0, 1, 2, 4), 0),
     "auto_rotate": ("bool", None, True),
     "penlift": ("int", (1, 3), 1),
+    "cut_type": ("choice", ("auto", "shapes", "holes"), "auto"),
+    "cut_passes": ("int", (1, 10), 1),
+    "cut_speed": ("int", (1, 100), 15),
+    "cut_depth": ("int", (0, 100), 20),
+    "blade_offset": ("float", (0, 2), 0.25),
+    "cut_overlap": ("float", (0, 20), 2),
 }
 
 DEFAULTS = {k: v[2] for k, v in SPEC.items()}
-BASIC_KEYS = ("speed_pendown", "speed_penup", "accel", "model", "copies", "page_delay")
-ADVANCED_KEYS = tuple(k for k in SPEC if k not in BASIC_KEYS)
+BASIC_KEYS = ("speed_pendown", "speed_penup", "accel", "copies", "page_delay")
+CUT_KEYS = ("cut_type", "cut_passes", "cut_speed", "cut_depth")
+ADVANCED_KEYS = tuple(k for k in SPEC if k not in BASIC_KEYS + CUT_KEYS)
+CUT_ONLY = ("cut_type", "cut_passes", "cut_speed", "cut_depth", "blade_offset", "cut_overlap")
 
 
 def validate(data: dict) -> dict:
@@ -39,6 +48,14 @@ def validate(data: dict) -> dict:
         if kind == "bool":
             if not isinstance(value, bool):
                 raise ValueError(f"{key}: must be true or false")
+        elif kind == "float":
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"{key}: must be a number")
+            if not allowed[0] <= value <= allowed[1]:
+                raise ValueError(f"{key}: must be between {allowed[0]} and {allowed[1]}")
+        elif kind == "choice" and isinstance(allowed[0], str):
+            if value not in allowed:
+                raise ValueError(f"{key}: must be one of {', '.join(allowed)}")
         else:
             if isinstance(value, bool) or not isinstance(value, int):
                 raise ValueError(f"{key}: must be a whole number")
@@ -50,9 +67,14 @@ def validate(data: dict) -> dict:
     return out
 
 
-def to_args(s: dict) -> list:
+def to_args(s: dict, mode: str = "plot") -> list:
+    """axicli options. Cut mode: cut speed and knife depth, one copy, path order kept as built."""
+    if mode == "cut":
+        s = {**s, "speed_pendown": s["cut_speed"], "pen_pos_down": s["cut_depth"], "copies": 1, "reordering": 4}
     args = []
-    for key, (kind, _, _) in SPEC.items():
+    for key in SPEC:
+        if key in CUT_ONLY:
+            continue
         if key == "const_speed":
             if s[key]:
                 args.append("--const_speed")
