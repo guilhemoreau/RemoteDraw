@@ -1,0 +1,17 @@
+[Unit]
+Description=AxiDraw web UI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/axidraw-server
+ExecStart=/home/pi/axidraw-venv/bin/python -m axidraw_web --port 80 --data /home/pi/axidraw-data --axicli /home/pi/axidraw-venv/bin/axicli
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+# Only the server gets SIGTERM; it pauses axicli (SIGINT) so progress is saved.
+KillMode=mixed
+Restart=on-failure
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
