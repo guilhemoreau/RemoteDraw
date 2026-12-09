@@ -1,1 +1,290 @@
-<!DOCTYPE html><title>AxiDraw</title>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AxiDraw</title>
+<style>
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:#fff;color:#000;font:400 15px/1.5 -apple-system,Helvetica,Arial,sans-serif}
+main{max-width:720px;margin:0 auto;padding:32px 24px 64px}
+[hidden]{display:none!important}
+header{display:flex;justify-content:space-between;align-items:baseline}
+h1,#status{font-size:15px;font-weight:700;margin:0}
+hr{border:0;border-top:1px solid #000;margin:16px 0}
+small,.meta{font-size:13px}
+button,input,select{font:inherit;color:#000;border-radius:0}
+button{background:#fff;border:1px solid #000;padding:8px 20px;cursor:pointer}
+button.primary{background:#000;color:#fff}
+button.text{border:0;padding:0;background:none;text-decoration:underline;text-underline-offset:3px}
+button:disabled,input:disabled,select:disabled{opacity:.3;cursor:default}
+nav{display:flex;gap:24px}
+nav button{border:0;padding:0 0 4px;background:none;border-bottom:1px solid transparent}
+nav button[aria-selected=true]{border-bottom-color:#000;font-weight:700}
+.top{display:grid;grid-template-columns:1fr 200px;gap:24px;margin-top:24px}
+#frame{border:1px solid #000;height:min(50vh,420px);display:flex;align-items:center;justify-content:center;padding:16px;cursor:pointer;text-align:center}
+#frame.drag{background:#000;color:#fff}
+#frame img{max-width:100%;max-height:100%;object-fit:contain}
+.info p{margin:0}
+.info #fname{font-weight:700;word-break:break-word}
+.info button{margin-top:16px}
+.actions{display:flex;gap:16px;align-items:center;margin-top:24px;min-height:42px}
+.progress{display:flex;align-items:center;gap:16px;margin-top:16px}
+.track{flex:1;border-top:1px solid #000;position:relative;height:0}
+.fill{position:absolute;left:0;top:-2px;height:3px;background:#000;width:0;transition:width .4s linear}
+#msg{min-height:22px;margin:12px 0 0}
+.row{display:grid;grid-template-columns:170px 1fr 72px;gap:16px;align-items:center;padding:8px 0}
+.row.wide{grid-template-columns:170px 1fr}
+.row label{font-size:15px}
+.row .hint{grid-column:2/-1;margin-top:-12px}
+input[type=number]{width:72px;border:1px solid #000;padding:4px 6px;background:#fff}
+select{border:1px solid #000;padding:4px 6px;background:#fff;justify-self:start}
+input[type=checkbox]{accent-color:#000;width:16px;height:16px;justify-self:start;margin:0}
+input[type=range]{-webkit-appearance:none;appearance:none;background:none;width:100%;height:20px;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:1px;background:#000}
+input[type=range]::-moz-range-track{height:1px;background:#000}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;background:#000;border:0;margin-top:-6px}
+input[type=range]::-moz-range-thumb{width:12px;height:12px;background:#000;border:0;border-radius:0}
+.tools{display:flex;flex-wrap:wrap;gap:24px;align-items:center;padding:8px 0}
+.tools .label{width:146px}
+.row.has-test{grid-template-columns:170px 1fr 72px 40px}
+.row .test{justify-self:start}
+@media (max-width:560px){
+ main{padding:20px 16px 48px}
+ .top{grid-template-columns:1fr}
+ .row{grid-template-columns:1fr 72px}
+ .row label{grid-column:1/-1}
+ .row.wide{grid-template-columns:1fr}
+ .row.has-test{grid-template-columns:1fr 72px 40px}
+ .row .hint{grid-column:1/-1;margin-top:-8px}
+ .tools .label{width:100%}
+}
+</style>
+</head>
+<body>
+<main>
+<header><h1>AxiDraw</h1><span id="status">…</span></header>
+<hr>
+<nav role="tablist">
+ <button role="tab" id="tab-plot" aria-selected="true">Plot</button>
+ <button role="tab" id="tab-advanced" aria-selected="false">Advanced</button>
+</nav>
+<hr>
+
+<section id="sec-plot">
+ <div class="top">
+  <div id="frame" tabindex="0" aria-label="Drop SVG or choose file">
+   <span id="drop">Drop SVG or choose file</span>
+   <img id="preview" alt="" hidden>
+  </div>
+  <div class="info">
+   <p id="fname"></p>
+   <p id="size" class="meta"></p>
+   <p id="estimate" class="meta"></p>
+   <button class="text" id="replace" hidden>Replace file</button>
+  </div>
+ </div>
+ <input type="file" id="file" accept=".svg,image/svg+xml" hidden>
+
+ <div class="actions">
+  <button class="primary" id="b-plot" hidden>Plot</button>
+  <button id="b-pause" hidden>Pause</button>
+  <button class="primary" id="b-resume" hidden>Resume</button>
+  <button id="b-cancel" hidden>Cancel</button>
+ </div>
+ <div class="progress" id="progress" hidden>
+  <div class="track"><div class="fill" id="fill"></div></div>
+  <span id="pct" class="meta"></span><span id="elapsed" class="meta"></span>
+ </div>
+ <p id="msg" class="meta" role="status"></p>
+ <hr>
+ <div id="basic"></div>
+ <hr>
+ <div class="tools">
+  <span class="label">Pen</span>
+  <button class="text manual" data-cmd="pen_up">Up</button>
+  <button class="text manual" data-cmd="pen_down">Down</button>
+  <button class="text manual" data-cmd="motors_off">Motors off</button>
+  <button class="text manual" data-cmd="home">Home</button>
+ </div>
+</section>
+
+<section id="sec-advanced" hidden>
+ <div id="adv"></div>
+ <hr>
+ <button class="text" id="reset">Reset to defaults</button>
+</section>
+</main>
+
+<script>
+"use strict";
+const DEFAULTS={speed_pendown:25,speed_penup:75,accel:75,model:1,copies:1,page_delay:15,pen_pos_up:60,pen_pos_down:30,pen_rate_raise:75,pen_rate_lower:50,pen_delay_up:0,pen_delay_down:0,const_speed:false,reordering:0,auto_rotate:true,penlift:1};
+const BASIC=[
+ ["speed_pendown","Drawing speed","range",1,100],
+ ["speed_penup","Travel speed","range",1,100],
+ ["accel","Acceleration","range",1,100],
+ ["model","Model","select",[[1,"A4 / V3 / SE-A4"],[2,"A3 / V3 / SE-A3"],[3,"V3 XLX"],[4,"MiniKit"],[5,"SE/A1"],[6,"SE/A2"],[7,"V3/B6"]]],
+ ["copies","Copies","number",0,999,"0 = continuous"],
+ ["page_delay","Delay between copies","number",0,3600,"Seconds"],
+];
+const ADVANCED=[
+ ["pen_pos_up","Pen up height","range",0,100,null,"pen_up"],
+ ["pen_pos_down","Pen down height","range",0,100,null,"pen_down"],
+ ["pen_rate_raise","Raise speed","range",1,100],
+ ["pen_rate_lower","Lower speed","range",1,100],
+ ["pen_delay_up","Delay after raise","number",0,5000,"Milliseconds"],
+ ["pen_delay_down","Delay after lower","number",0,5000,"Milliseconds"],
+ ["const_speed","Constant speed","check"],
+ ["reordering","Path order","select",[[0,"Connect adjoining"],[1,"Reorder for speed"],[2,"Reorder and reverse"],[4,"Keep file order"]]],
+ ["auto_rotate","Auto-rotate","check"],
+ ["penlift","Servo","select",[[1,"Default"],[2,"Standard"],[3,"Narrow-band brushless"]]],
+];
+const WORDS={empty:"No file",ready:"Ready",plotting:"Plotting",paused:"Paused",done:"Done",error:"Error"};
+const $=id=>document.getElementById(id);
+let S={state:"empty"},settings={...DEFAULTS},pending=false,localMsg="",previewKey="",uploads=0,timer=0,saveTimer=0,dirty={};
+const inputs={};
+
+function api(method,path,body,headers){
+ const opt={method,headers:headers||{}};
+ if(body!==undefined){opt.body=body instanceof Blob?body:JSON.stringify(body);if(!(body instanceof Blob))opt.headers["Content-Type"]="application/json"}
+ return fetch(path,opt).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Something went wrong.");return d});
+}
+
+// ---- settings form ----
+function build(list,host){
+ for(const [key,label,type,a,b,hint,test] of list){
+  const row=document.createElement("div");row.className="row";
+  const id="s-"+key,lab=`<label for="${id}">${label}</label>`;
+  if(type==="range"){
+   row.innerHTML=`${lab}<input type="range" id="${id}" min="${a}" max="${b}"><input type="number" min="${a}" max="${b}" aria-label="${label}">`;
+   const [r,n]=row.querySelectorAll("input");
+   r.oninput=()=>{n.value=r.value;change(key,+r.value)};
+   n.onchange=()=>{const v=Math.min(b,Math.max(a,Math.round(+n.value||0)));n.value=r.value=v;change(key,v)};
+   inputs[key]={set:v=>{r.value=n.value=v},els:[r,n]};
+   if(test){const t=document.createElement("button");t.className="text test manual";t.textContent="Test";t.dataset.cmd=test;t.dataset.key=key;row.appendChild(t);row.classList.add("has-test")}
+  }else if(type==="number"){
+   row.className="row wide";
+   row.innerHTML=`${lab}<input type="number" id="${id}" min="${a}" max="${b}">${hint?`<small class="hint">${hint}</small>`:""}`;
+   const n=row.querySelector("input");
+   n.onchange=()=>{const v=Math.min(b,Math.max(a,Math.round(+n.value||0)));n.value=v;change(key,v)};
+   inputs[key]={set:v=>{n.value=v},els:[n]};
+  }else if(type==="select"){
+   row.className="row wide";
+   row.innerHTML=`${lab}<select id="${id}">${a.map(([v,t])=>`<option value="${v}">${t}</option>`).join("")}</select>`;
+   const s=row.querySelector("select");
+   s.onchange=()=>change(key,+s.value);
+   inputs[key]={set:v=>{s.value=v},els:[s]};
+  }else{
+   row.className="row wide";
+   row.innerHTML=`${lab}<input type="checkbox" id="${id}">`;
+   const c=row.querySelector("input");
+   c.onchange=()=>change(key,c.checked);
+   inputs[key]={set:v=>{c.checked=v},els:[c]};
+  }
+  inputs[key].row=row;host.appendChild(row);
+ }
+}
+function fill(){for(const k in inputs)inputs[k].set(settings[k]);inputs.page_delay.row.hidden=settings.copies===1}
+function change(key,v){
+ settings[key]=v;dirty[key]=v;
+ if(key==="copies")inputs.page_delay.row.hidden=v===1;
+ clearTimeout(saveTimer);saveTimer=setTimeout(save,400);
+}
+function save(){
+ const body=dirty;dirty={};
+ api("PUT","/api/settings",body).then(s=>{settings=s;setMsg("")}).catch(e=>{setMsg(e.message);loadSettings()}).finally(poll);
+}
+function loadSettings(){return api("GET","/api/settings").then(s=>{settings=s;fill()})}
+
+// ---- state ----
+function fmtDur(s){if(s<60)return"Under 1 min";const m=Math.round(s/60);return m<60?`About ${m} min`:`About ${Math.floor(m/60)} h ${m%60} min`}
+function fmtClock(s){s=Math.max(0,Math.round(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=String(s%60).padStart(2,"0");return h?`${h}:${String(m).padStart(2,"0")}:${x}`:`${m}:${x}`}
+function setMsg(t){localMsg=t;$("msg").textContent=t||S.message||""}
+
+function render(){
+ const st=S.state,busy=S.busy,hard=busy&&S.busy_label!=="Estimating",lock=pending||hard;
+ $("status").textContent=busy?S.busy_label+"…":(WORDS[st]||st);
+ const has=st!=="empty";
+ $("drop").hidden=has;$("preview").hidden=!has;
+ const key=has?`${S.filename}|${S.width_mm}|${S.height_mm}|${uploads}`:"";
+ if(has&&key!==previewKey){$("preview").src="/api/file?v="+encodeURIComponent(key)}
+ previewKey=key;
+ $("fname").textContent=has?S.filename:"";
+ $("size").textContent=has&&S.width_mm?`${Math.round(S.width_mm)} × ${Math.round(S.height_mm)} mm`:"";
+ $("estimate").textContent=!has?"":S.busy_label==="Estimating"?"Estimating…":S.estimate_s!=null?fmtDur(S.estimate_s):"";
+ const canUpload=["empty","ready","done","error"].includes(st);
+ $("replace").hidden=!has||!canUpload;$("replace").disabled=lock;
+ $("frame").style.cursor=canUpload&&!lock?"pointer":"default";
+ const show=(id,v)=>{$(id).hidden=!v;$(id).disabled=lock};
+ show("b-plot",has&&["ready","done","error"].includes(st));
+ show("b-pause",st==="plotting");
+ show("b-resume",st==="paused");
+ show("b-cancel",st==="paused");
+ const prog=["plotting","paused","done"].includes(st);
+ $("progress").hidden=!prog;
+ if(prog){const p=S.progress;$("fill").style.width=(p||0)+"%";$("pct").textContent=p!=null?p+" %":"";$("elapsed").textContent=fmtClock(S.elapsed_s)}
+ $("msg").textContent=localMsg||S.message||"";
+ const manualOff=lock||st==="plotting"||st==="paused";
+ document.querySelectorAll(".manual").forEach(b=>b.disabled=manualOff);
+ $("reset").disabled=pending;
+}
+
+function poll(){
+ clearTimeout(timer);
+ return api("GET","/api/state").then(s=>{S=s;render()}).catch(()=>{$("status").textContent="Offline"}).finally(()=>{
+  timer=setTimeout(poll,(S.state==="plotting"||S.busy||pending)?2000:10000);
+ });
+}
+function act(fn){
+ pending=true;render();
+ return fn().then(s=>{if(s&&s.state)S=s;setMsg("")}).catch(e=>setMsg(e.message)).finally(()=>{pending=false;poll()});
+}
+
+// ---- upload ----
+function upload(file){
+ if(!file)return;
+ if(!["empty","ready","done","error"].includes(S.state))return;
+ act(()=>api("POST","/api/upload",file,{"X-Filename":encodeURIComponent(file.name)}).then(s=>{uploads++;return s}));
+}
+const frame=$("frame"),picker=$("file");
+const canPick=()=>["empty","ready","done","error"].includes(S.state)&&!pending&&!(S.busy&&S.busy_label!=="Estimating");
+frame.onclick=()=>{if(canPick())picker.click()};
+frame.onkeydown=e=>{if((e.key==="Enter"||e.key===" ")&&canPick()){e.preventDefault();picker.click()}};
+$("replace").onclick=()=>picker.click();
+picker.onchange=()=>{upload(picker.files[0]);picker.value=""};
+["dragenter","dragover"].forEach(t=>frame.addEventListener(t,e=>{e.preventDefault();if(canPick())frame.classList.add("drag")}));
+["dragleave","drop"].forEach(t=>frame.addEventListener(t,()=>frame.classList.remove("drag")));
+frame.addEventListener("drop",e=>{e.preventDefault();if(canPick())upload(e.dataTransfer.files[0])});
+window.addEventListener("dragover",e=>e.preventDefault());
+window.addEventListener("drop",e=>e.preventDefault());
+
+// ---- actions ----
+$("b-plot").onclick=()=>act(()=>api("POST","/api/plot"));
+$("b-pause").onclick=()=>act(()=>api("POST","/api/pause"));
+$("b-resume").onclick=()=>act(()=>api("POST","/api/resume"));
+$("b-cancel").onclick=()=>act(()=>api("POST","/api/cancel"));
+document.addEventListener("click",e=>{
+ const b=e.target.closest(".manual");if(!b)return;
+ const body={cmd:b.dataset.cmd};
+ if(b.dataset.key)body.settings={[b.dataset.key]:settings[b.dataset.key]};
+ act(()=>api("POST","/api/manual",body));
+});
+$("reset").onclick=()=>{clearTimeout(saveTimer);dirty={};act(()=>api("PUT","/api/settings",DEFAULTS).then(s=>{settings=s;fill()}))};
+
+// ---- tabs ----
+function tab(){
+ const adv=location.hash==="#advanced";
+ $("sec-plot").hidden=adv;$("sec-advanced").hidden=!adv;
+ $("tab-plot").setAttribute("aria-selected",!adv);$("tab-advanced").setAttribute("aria-selected",adv);
+}
+$("tab-plot").onclick=()=>{history.replaceState(null,"",location.pathname);tab()};
+$("tab-advanced").onclick=()=>{location.hash="advanced"};
+window.addEventListener("hashchange",tab);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});
+
+build(BASIC,$("basic"));build(ADVANCED,$("adv"));tab();
+loadSettings().catch(()=>fill());poll();
+</script>
+</body>
+</html>
