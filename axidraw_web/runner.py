@@ -83,7 +83,7 @@ class Runner:
                 self.st["message"] = "Server restarted during plot."
             if self.st["state"] != "empty" and not self.current.exists():
                 self.st.update(state="empty", filename=None, message="", cut_ready=False)
-            if self.st["cut_ready"] and not self.cut_svg.exists():
+            if self.st["cut_ready"] and not (self.cut_svg.exists() and self.cut_preview.exists()):
                 self.st["cut_ready"] = False
             self._save()
             if self.st["state"] in IDLE and (not self.st["cut_ready"] or self.st["estimate_s"] is None):

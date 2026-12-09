@@ -342,6 +342,13 @@ class RunnerTest(unittest.TestCase):
         st = wait_for(r2, lambda s: s["cut_ready"] and not s["background"])
         self.assertTrue((self.dir / "cut.svg").exists())
 
+    def test_start_prepares_missing_preview(self):
+        r = self.ready("done")
+        r.shutdown(5)
+        (self.dir / "cut-preview.svg").unlink()
+        r2 = self.runner()
+        wait_for(r2, lambda s: s["cut_ready"] and not s["background"] and (self.dir / "cut-preview.svg").exists())
+
     def test_state_persists(self):
         r = self.ready("done")
         r.plot()

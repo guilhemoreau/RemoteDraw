@@ -26,6 +26,14 @@ nav button[aria-selected=true]{border-bottom-color:#000;font-weight:700}
 #frame{border:1px solid #000;height:min(50vh,420px);display:flex;align-items:center;justify-content:center;padding:16px;cursor:pointer;text-align:center}
 #frame.drag{background:#000;color:#fff}
 #frame img{max-width:100%;max-height:100%;object-fit:contain}
+#cutview{width:100%;height:100%;touch-action:none;cursor:grab}
+#cutview:active{cursor:grabbing}
+#cutview svg{width:100%;height:100%;display:block}
+#cutview polyline{fill:none;stroke:#000;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+#cutview .line polyline{stroke-width:.75}
+#cutview .knife polyline{stroke-width:2;stroke-linecap:round;stroke-dasharray:0 4}
+.zoom{display:flex;gap:16px;align-items:center;margin-top:8px}
+.zoom span{min-width:40px;text-align:center}
 .info p{margin:0}
 .info #fname{font-weight:700;word-break:break-word}
 .info button{margin-top:16px}
@@ -77,14 +85,21 @@ h2:first-child{margin-top:0}
 
 <section id="sec-job">
  <div class="top">
-  <div id="frame" tabindex="0" aria-label="Drop SVG or choose file">
-   <span id="drop">Drop SVG or choose file</span>
-   <img id="preview" alt="" hidden>
+  <div>
+   <div id="frame" tabindex="0" aria-label="Drop SVG or choose file">
+    <span id="drop">Drop SVG or choose file</span>
+    <img id="preview" alt="" hidden>
+    <div id="cutview" hidden></div>
+   </div>
+   <div class="zoom meta" id="zoom" hidden>
+    <button class="text" id="z-out" aria-label="Zoom out">−</button><span id="z-level">1×</span><button class="text" id="z-in" aria-label="Zoom in">+</button><button class="text" id="z-fit">Fit</button>
+   </div>
   </div>
   <div class="info">
    <p id="fname"></p>
    <p id="size" class="meta"></p>
    <p id="stats" class="meta"></p>
+   <p id="legend" class="meta" hidden>Solid: cut line<br>Dotted: knife holder</p>
    <p id="estimate" class="meta"></p>
    <button class="text" id="replace" hidden>Replace file</button>
   </div>
@@ -164,6 +179,7 @@ const GROUPS={
 const WORDS={empty:"No file",ready:"Ready",paused:"Paused",done:"Done",error:"Error"};
 const IDLE=["ready","done","error"];
 const $=id=>document.getElementById(id);
+let cutKey="",vb0=null,vb=null;
 let S={state:"empty"},settings={...DEFAULTS},pending=false,localMsg="",previewKey="",uploads=0,cutBuilds=0,wasCutReady=false,timer=0,saveTimer=0,dirty={},tabName="plot";
 const inputs={};
 
@@ -237,9 +253,10 @@ function render(){
  const showCut=cut&&has&&S.cut_ready;
  $("drop").hidden=has&&(!cut||S.cut_ready);
  $("drop").textContent=!has?"Drop SVG or choose file":S.cut_message||"Preparing cut path…";
- $("preview").hidden=!(has&&(!cut||S.cut_ready));
- const key=!has?"":showCut?`cut|${uploads}|${cutBuilds}`:`${S.filename}|${S.width_mm}|${S.height_mm}|${uploads}`;
- if(has&&key!==previewKey&&!$("preview").hidden){$("preview").src=(showCut?"/api/file?kind=cut&v=":"/api/file?v=")+encodeURIComponent(key);previewKey=key}
+ $("preview").hidden=!(has&&!cut);
+ $("cutview").hidden=$("zoom").hidden=$("legend").hidden=!showCut;
+ if(has&&!cut){const key=`${S.filename}|${S.width_mm}|${S.height_mm}|${uploads}`;if(key!==previewKey){$("preview").src="/api/file?v="+encodeURIComponent(key);previewKey=key}}
+ if(showCut){const key=`${uploads}|${cutBuilds}`;if(key!==cutKey){cutKey=key;loadCutView(key)}}
  $("fname").textContent=has?S.filename:"";
  $("size").textContent=has&&S.width_mm?`${Math.round(S.width_mm)} × ${Math.round(S.height_mm)} mm`:"";
  const cs=S.cut_stats;
@@ -248,7 +265,7 @@ function render(){
  $("estimate").textContent=!has?"":est!=null?fmtDur(est):S.background?(cut&&!S.cut_ready?"Preparing cut…":"Estimating…"):"";
  const canUpload=["empty",...IDLE].includes(st);
  $("replace").hidden=!has||!canUpload;$("replace").disabled=lock;
- $("frame").style.cursor=canUpload&&!lock?"pointer":"default";
+ $("frame").style.cursor=st==="empty"&&!lock?"pointer":"default";
  const show=(id,v,dis)=>{$(id).hidden=!v;$(id).disabled=lock||!!dis};
  $("b-run").textContent=cut?"Cut":"Plot";
  show("b-run",has&&IDLE.includes(st),cut&&!S.cut_ready);
@@ -283,8 +300,8 @@ function upload(file){
  act(()=>api("POST","/api/upload",file,{"X-Filename":encodeURIComponent(file.name)}).then(s=>{uploads++;return s}));
 }
 const frame=$("frame"),picker=$("file");
-frame.onclick=()=>{if(canPick())picker.click()};
-frame.onkeydown=e=>{if((e.key==="Enter"||e.key===" ")&&canPick()){e.preventDefault();picker.click()}};
+frame.onclick=()=>{if(canPick()&&S.state==="empty")picker.click()};
+frame.onkeydown=e=>{if((e.key==="Enter"||e.key===" ")&&canPick()&&S.state==="empty"){e.preventDefault();picker.click()}};
 $("replace").onclick=()=>picker.click();
 picker.onchange=()=>{upload(picker.files[0]);picker.value=""};
 ["dragenter","dragover"].forEach(t=>frame.addEventListener(t,e=>{e.preventDefault();if(canPick())frame.classList.add("drag")}));
@@ -306,6 +323,42 @@ document.addEventListener("click",e=>{
  act(()=>api("POST","/api/manual",body));
 });
 $("reset").onclick=()=>{clearTimeout(saveTimer);dirty={};act(()=>api("PUT","/api/settings",DEFAULTS).then(s=>{settings=s;fill()}))};
+
+// ---- cut preview: zoom and pan ----
+const cv=$("cutview");
+function cutSvg(){return cv.querySelector("svg")}
+function loadCutView(key){
+ fetch("/api/file?kind=preview&v="+encodeURIComponent(key)).then(r=>r.ok?r.text():"").then(t=>{
+  if(!t)return;
+  cv.innerHTML=t;
+  const nb=cutSvg().getAttribute("viewBox").split(" ").map(Number);
+  const same=vb0&&nb.every((v,i)=>Math.abs(v-vb0[i])<1e-6);
+  vb0=nb;if(!same)vb=[...nb];
+  applyVB();
+ });
+}
+function applyVB(){const s=cutSvg();if(!s)return;s.setAttribute("viewBox",vb.join(" "));const z=vb0[2]/vb[2];$("z-level").textContent=(z<10?z.toFixed(1).replace(".0",""):Math.round(z))+"×"}
+function toSvg(x,y){const s=cutSvg(),m=s.getScreenCTM().inverse();const p=new DOMPoint(x,y).matrixTransform(m);return[p.x,p.y]}
+function zoomAt(f,cx,cy){
+ if(!vb)return;
+ const w=Math.min(vb0[2],Math.max(vb0[2]/400,vb[2]/f)),k=w/vb[2];
+ vb=[cx-(cx-vb[0])*k,cy-(cy-vb[1])*k,w,vb[3]*k];applyVB();
+}
+function zoomCenter(f){if(vb)zoomAt(f,vb[0]+vb[2]/2,vb[1]+vb[3]/2)}
+cv.addEventListener("wheel",e=>{e.preventDefault();const[x,y]=toSvg(e.clientX,e.clientY);zoomAt(Math.exp(-e.deltaY*0.0015),x,y)},{passive:false});
+const ptrs=new Map();let pinch=0;
+cv.addEventListener("pointerdown",e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);pinch=0});
+cv.addEventListener("pointermove",e=>{
+ if(!ptrs.has(e.pointerId)||!vb)return;
+ const prev=ptrs.get(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
+ if(ptrs.size===1){const a=toSvg(...prev),b=toSvg(e.clientX,e.clientY);vb[0]+=a[0]-b[0];vb[1]+=a[1]-b[1];applyVB()}
+ else if(ptrs.size===2){const[p,q]=[...ptrs.values()],d=Math.hypot(p[0]-q[0],p[1]-q[1]);if(pinch){const[x,y]=toSvg((p[0]+q[0])/2,(p[1]+q[1])/2);zoomAt(d/pinch,x,y)}pinch=d}
+});
+["pointerup","pointercancel"].forEach(t=>cv.addEventListener(t,e=>{ptrs.delete(e.pointerId);pinch=0}));
+cv.addEventListener("dblclick",()=>{if(vb0){vb=[...vb0];applyVB()}});
+$("z-in").onclick=()=>zoomCenter(2);
+$("z-out").onclick=()=>zoomCenter(.5);
+$("z-fit").onclick=()=>{if(vb0){vb=[...vb0];applyVB()}};
 
 // ---- tabs ----
 function tab(){
