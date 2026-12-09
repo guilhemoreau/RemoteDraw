@@ -1,0 +1,63 @@
+"""Stand-in for axicli in tests. Behaviour from env FAKE_AXICLI; argv logged to FAKE_LOG."""
+import json
+import os
+import signal
+import sys
+import time
+
+args = sys.argv[1:]
+if os.environ.get("FAKE_LOG"):
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write(json.dumps(args) + "\n")
+
+out_file = args[args.index("-o") + 1] if "-o" in args else None
+mode = args[args.index("--mode") + 1] if "--mode" in args else "plot"
+behaviour = os.environ.get("FAKE_AXICLI", "done")
+
+
+def write_output():
+    if out_file and out_file != "/dev/null":
+        with open(out_file, "w") as f:
+            f.write("<svg/>")
+
+
+def err(msg):
+    sys.stderr.write(msg)
+    sys.stderr.flush()
+
+
+if "--preview" in args:
+    print("Estimated print time: 7.234 Seconds")
+    sys.exit(0)
+if mode in ("manual", "res_home"):
+    sys.exit(0)
+
+if behaviour == "slowstart":
+    time.sleep(1)  # SIGINT here hits Python's default handler, like axicli still importing
+    sys.exit(0)
+if behaviour == "done":
+    err(" 50%|##  \r 100%|####\n")
+    write_output()
+    sys.exit(0)
+if behaviour == "slow":
+    stop = []
+    signal.signal(signal.SIGINT, lambda *_: stop.append(1))
+    for i in range(200):
+        if stop:
+            err("\nPlot paused by keyboard interrupt.\n")
+            write_output()
+            sys.exit(1)
+        err(f"\r {i // 2}%|#")
+        time.sleep(0.05)
+    write_output()
+    sys.exit(0)
+if behaviour == "button":
+    err("Plot paused by button press.\n")
+    write_output()
+    sys.exit(1)
+if behaviour == "usb":
+    err("Error: USB connection to AxiDraw lost.\n")
+    write_output()
+    sys.exit(1)
+err("Failed to connect to AxiDraw.\n")
+sys.exit(1)

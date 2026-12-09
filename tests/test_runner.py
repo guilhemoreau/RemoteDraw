@@ -1,0 +1,247 @@
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from axidraw_web import settings
+from axidraw_web.runner import Busy, Runner
+
+FAKE = [sys.executable, str(Path(__file__).with_name("fake_axicli.py"))]
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm"><path d="M0 0L10 10"/></svg>'
+
+
+def wait_for(runner, pred, timeout=5):
+    end = time.time() + timeout
+    while time.time() < end:
+        st = runner.state()
+        if pred(st):
+            return st
+        time.sleep(0.02)
+    raise AssertionError(f"timeout; last state {runner.state()}")
+
+
+class RunnerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name) / "data"
+        self.log = Path(self.tmp.name) / "log.jsonl"
+        os.environ["FAKE_LOG"] = str(self.log)
+        os.environ["FAKE_AXICLI"] = "done"
+        self.runners = []
+
+    def tearDown(self):
+        for r in self.runners:
+            r.shutdown(5)
+        self.tmp.cleanup()
+
+    def runner(self):
+        r = Runner(self.dir, FAKE)
+        self.runners.append(r)
+        return r
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(l) for l in self.log.read_text().splitlines()]
+
+    def plot_calls(self):
+        return [c for c in self.calls() if "--preview" not in c and "--mode" not in c]
+
+    def ready(self, behaviour="done"):
+        r = self.runner()
+        r.upload("drawing.svg", SVG)
+        wait_for(r, lambda s: not s["busy"])
+        os.environ["FAKE_AXICLI"] = behaviour
+        return r
+
+    def paused(self):
+        r = self.ready("slow")
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "plotting")
+        time.sleep(0.2)
+        r.pause()
+        wait_for(r, lambda s: s["state"] == "paused")
+        return r
+
+    def test_initial_empty(self):
+        self.assertEqual(self.runner().state()["state"], "empty")
+
+    def test_upload_sets_ready_size_estimate(self):
+        r = self.runner()
+        r.upload("drawing.svg", SVG)
+        st = r.state()
+        self.assertEqual(st["state"], "ready")
+        self.assertAlmostEqual(st["width_mm"], 100)
+        st = wait_for(r, lambda s: not s["busy"])
+        self.assertAlmostEqual(st["estimate_s"], 7.234)
+
+    def test_upload_rejects_non_svg(self):
+        r = self.runner()
+        with self.assertRaises(Busy):
+            r.upload("x.svg", b"hello")
+        self.assertEqual(r.state()["state"], "empty")
+
+    def test_upload_sanitises_filename(self):
+        r = self.runner()
+        r.upload("../../etc/My Drawing é.svg", SVG)
+        self.assertEqual(r.state()["filename"], "My Drawing é.svg")
+        self.assertTrue((self.dir / "current.svg").exists())
+        self.assertFalse((Path(self.tmp.name) / "etc").exists())
+        r.upload("a\\b\x07" + "x" * 200, SVG)
+        name = r.state()["filename"]
+        self.assertLessEqual(len(name), 120)
+        self.assertNotIn("\\", name)
+        self.assertNotIn("\x07", name)
+        r.upload("///", SVG)
+        self.assertEqual(r.state()["filename"], "drawing.svg")
+
+    def test_plot_done(self):
+        r = self.ready("done")
+        r.plot()
+        st = wait_for(r, lambda s: s["state"] == "done")
+        self.assertEqual(st["progress"], 100)
+        argv = self.plot_calls()[-1]
+        self.assertIn("--progress", argv)
+        self.assertTrue(argv[argv.index("-o") + 1].endswith("resume.tmp"))
+
+    def test_plot_uses_settings(self):
+        r = self.ready("done")
+        r.set_settings({"speed_pendown": 40})
+        wait_for(r, lambda s: not s["busy"])
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "done")
+        argv = self.plot_calls()[-1]
+        i = argv.index("--speed_pendown")
+        self.assertEqual(argv[i + 1], "40")
+
+    def test_pause_and_resume(self):
+        r = self.paused()
+        self.assertTrue((self.dir / "resume.svg").exists())
+        os.environ["FAKE_AXICLI"] = "done"
+        r.resume()
+        wait_for(r, lambda s: s["state"] == "done")
+        argv = self.calls()[-1]
+        self.assertEqual(argv[argv.index("--mode") + 1], "res_plot")
+        self.assertTrue(argv[0].endswith("resume.svg"))
+
+    def test_button_pause(self):
+        r = self.ready("button")
+        r.plot()
+        st = wait_for(r, lambda s: s["state"] == "paused")
+        self.assertEqual(st["message"], "")
+
+    def test_usb_lost_is_paused(self):
+        r = self.ready("usb")
+        r.plot()
+        st = wait_for(r, lambda s: s["state"] == "paused")
+        self.assertEqual(st["message"], "USB connection to AxiDraw lost.")
+
+    def test_plot_error(self):
+        r = self.ready("fail")
+        r.plot()
+        st = wait_for(r, lambda s: s["state"] == "error")
+        self.assertEqual(st["message"], "Failed to connect to AxiDraw.")
+        os.environ["FAKE_AXICLI"] = "done"
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "done")
+
+    def test_double_plot_rejected(self):
+        r = self.ready("slow")
+        r.plot()
+        with self.assertRaises(Busy):
+            r.plot()
+        wait_for(r, lambda s: (s["progress"] or 0) > 0)
+        self.assertEqual(len(self.plot_calls()), 1)
+
+    def test_upload_while_plotting_rejected(self):
+        r = self.ready("slow")
+        r.plot()
+        with self.assertRaises(Busy):
+            r.upload("b.svg", SVG)
+
+    def test_cancel(self):
+        r = self.paused()
+        r.cancel()
+        wait_for(r, lambda s: s["state"] == "ready" and not s["busy"])
+        self.assertFalse((self.dir / "resume.svg").exists())
+        self.assertIn("res_home", self.calls()[-1])
+
+    def test_manual_override(self):
+        r = self.ready("done")
+        r.manual("pen_down", {"pen_pos_down": 20})
+        wait_for(r, lambda s: not s["busy"])
+        argv = self.calls()[-1]
+        self.assertEqual(argv[argv.index("--manual_cmd") + 1], "lower_pen")
+        self.assertEqual(argv[argv.index("--pen_pos_down") + 1], "20")
+        self.assertEqual(r.get_settings()["pen_pos_down"], settings.DEFAULTS["pen_pos_down"])
+
+    def test_manual_unknown(self):
+        with self.assertRaises(ValueError):
+            self.runner().manual("dance")
+
+    def test_manual_rejected_while_plotting(self):
+        r = self.ready("slow")
+        r.plot()
+        with self.assertRaises(Busy):
+            r.manual("pen_up")
+        wait_for(r, lambda s: (s["progress"] or 0) > 0)
+        r.shutdown(5)
+        wait_for(r, lambda s: s["state"] == "paused")
+        with self.assertRaises(Busy):
+            r.manual("home")
+
+    def test_recover_plotting_with_resume(self):
+        self.dir.mkdir(parents=True)
+        (self.dir / "state.json").write_text(json.dumps({"state": "plotting", "filename": "a.svg", "busy": True}))
+        (self.dir / "resume.svg").write_text("<svg/>")
+        (self.dir / "current.svg").write_bytes(SVG)
+        st = self.runner().state()
+        self.assertEqual(st["state"], "paused")
+        self.assertEqual(st["message"], "Server restarted during plot.")
+        self.assertFalse(st["busy"])
+
+    def test_recover_plotting_without_resume(self):
+        self.dir.mkdir(parents=True)
+        (self.dir / "state.json").write_text(json.dumps({"state": "plotting"}))
+        (self.dir / "current.svg").write_bytes(SVG)
+        self.assertEqual(self.runner().state()["state"], "error")
+
+    def test_shutdown_pauses_running_plot(self):
+        r = self.ready("slow")
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "plotting")
+        time.sleep(0.2)
+        r.shutdown(5)
+        self.assertEqual(r.state()["state"], "paused")
+        self.assertTrue((self.dir / "resume.svg").exists())
+
+    def test_pause_before_start_returns_to_ready(self):
+        r = self.ready("slowstart")
+        r.plot()
+        r.pause()
+        st = wait_for(r, lambda s: s["state"] != "plotting")
+        self.assertEqual((st["state"], st["message"]), ("ready", ""))
+
+    def test_early_pause_on_resume_stays_paused(self):
+        r = self.paused()
+        os.environ["FAKE_AXICLI"] = "slowstart"
+        r.resume()
+        r.pause()
+        st = wait_for(r, lambda s: s["state"] != "plotting")
+        self.assertEqual(st["state"], "paused")
+        self.assertTrue((self.dir / "resume.svg").exists())
+
+    def test_state_persists(self):
+        r = self.ready("done")
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "done")
+        st = Runner(self.dir, FAKE).state()
+        self.assertEqual(st["state"], "done")
+        self.assertEqual(st["filename"], "drawing.svg")
+
+
+if __name__ == "__main__":
+    unittest.main()
