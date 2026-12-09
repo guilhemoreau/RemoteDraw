@@ -133,6 +133,7 @@ h2:first-child{margin-top:0}
  <h2>Pen</h2><div id="adv-pen"></div>
  <h2>Cutting</h2><div id="adv-cut"></div>
  <h2>Machine</h2><div id="adv-machine"></div>
+ <div class="tools"><button class="text" id="poweroff">Shut down Pi</button><span class="meta" id="off-msg"></span></div>
  <hr>
  <button class="text" id="reset">Reset to defaults</button>
 </section>
@@ -280,6 +281,9 @@ function render(){
  const manualOff=lock||st==="plotting"||st==="paused";
  document.querySelectorAll(".manual").forEach(b=>b.disabled=manualOff);
  $("reset").disabled=pending;
+ $("poweroff").disabled=pending||S.busy||st==="plotting";
+ if(st==="plotting")$("off-msg").textContent="Pause the job first.";
+ else if($("off-msg").textContent==="Pause the job first.")$("off-msg").textContent="";
 }
 
 function poll(){
@@ -322,6 +326,14 @@ document.addEventListener("click",e=>{
  else if(tabName==="cut"&&b.dataset.cmd==="pen_down")body.settings={pen_pos_down:settings.cut_depth};
  act(()=>api("POST","/api/manual",body));
 });
+let offTimer=0;
+$("poweroff").onclick=()=>{
+ const b=$("poweroff");
+ if(!offTimer){b.textContent="Click again to shut down";offTimer=setTimeout(()=>{offTimer=0;b.textContent="Shut down Pi"},4000);return}
+ clearTimeout(offTimer);offTimer=0;b.textContent="Shut down Pi";
+ api("POST","/api/poweroff").then(()=>{$("off-msg").textContent="Shutting down. Unplug when the green light stops blinking.";poll()})
+  .catch(e=>{$("off-msg").textContent=e.message});
+};
 $("reset").onclick=()=>{clearTimeout(saveTimer);dirty={};act(()=>api("PUT","/api/settings",DEFAULTS).then(s=>{settings=s;fill()}))};
 
 // ---- cut preview: zoom and pan ----

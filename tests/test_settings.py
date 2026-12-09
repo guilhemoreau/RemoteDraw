@@ -51,6 +51,13 @@ class TestSettings(unittest.TestCase):
         self.assertIn("--const_speed", to_args(validate({"const_speed": True})))
         self.assertIn("--no_rotate", to_args(validate({"auto_rotate": False})))
 
+    def test_to_options(self):
+        o = settings.to_options(DEFAULTS)
+        self.assertEqual((o["speed_pendown"], o["auto_rotate"], o["const_speed"], o["pen_pos_down"]), (25, True, False, 30))
+        self.assertFalse(set(o) & set(settings.CUT_ONLY))
+        c = settings.to_options(validate({"cut_speed": 12, "cut_depth": 5}), "cut")
+        self.assertEqual((c["speed_pendown"], c["pen_pos_down"], c["reordering"], c["copies"]), (12, 5, 4, 1))
+
     def test_load_missing_and_corrupt(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "settings.json"

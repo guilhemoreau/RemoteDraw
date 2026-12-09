@@ -67,22 +67,25 @@ def validate(data: dict) -> dict:
     return out
 
 
-def to_args(s: dict, mode: str = "plot") -> list:
-    """axicli options. Cut mode: cut speed and knife depth, one copy, path order kept as built."""
+def to_options(s: dict, mode: str = "plot") -> dict:
+    """AxiDraw option values. Cut mode: cut speed and knife depth, one copy, path order kept as built."""
     if mode == "cut":
         s = {**s, "speed_pendown": s["cut_speed"], "pen_pos_down": s["cut_depth"], "copies": 1, "reordering": 4}
+    return {k: s[k] for k in SPEC if k not in CUT_ONLY}
+
+
+def to_args(s: dict, mode: str = "plot") -> list:
+    """axicli command-line options for the same values as to_options."""
     args = []
-    for key in SPEC:
-        if key in CUT_ONLY:
-            continue
+    for key, value in to_options(s, mode).items():
         if key == "const_speed":
-            if s[key]:
+            if value:
                 args.append("--const_speed")
         elif key == "auto_rotate":
-            if not s[key]:
+            if not value:
                 args.append("--no_rotate")
         else:
-            args += [f"--{key}", str(s[key])]
+            args += [f"--{key}", str(value)]
     return args
 
 

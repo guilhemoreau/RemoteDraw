@@ -40,7 +40,10 @@ def clean_filename(name: str) -> str:
 
 
 class Runner:
-    def __init__(self, data_dir: Path, axicli: list):
+    def __init__(self, data_dir: Path, axicli: list, machine=None,
+                 power_cmd=("sudo", "-n", "systemctl", "poweroff"), power_delay=1.0):
+        self.machine = machine
+        self.power_cmd, self.power_delay = list(power_cmd), power_delay
         self.dir = Path(data_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.axicli = list(axicli)
@@ -149,6 +152,31 @@ class Runner:
         self.reader = threading.Thread(target=self._read, args=(proc, on_exit), daemon=True)
         self.reader.start()
 
+    def _machine_ready(self):
+        return self.machine is not None and getattr(self.machine, "ready", False)
+
+    def _run_in_process(self, label, options, svg, on_exit):
+        """Short command through the in-process Machine; same bookkeeping as a 'task' subprocess."""
+        token = object()
+        self.proc, self.kind, self.label = token, "task", label
+
+        def work():
+            code, message = self.machine.run(options, svg)
+            with self.lock:
+                if self.proc is not token:
+                    return
+                self.proc, self.kind, self.label = None, None, ""
+                on_exit(code, message)
+                self._save()
+                self._after_task()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _after_task(self):
+        if self.st["state"] in IDLE and (self.stale or not self.st["cut_ready"]):
+            full = self.stale == "full" or not self.digest_svg.exists()
+            self.stale = None
+            self._prepare(full=full)
+
     def _read(self, proc, on_exit):
         chunks = []
         while True:
@@ -172,10 +200,8 @@ class Runner:
             self._save()
             if kind == "background":
                 self._next_background()
-            elif self.st["state"] in IDLE and (self.stale or not self.st["cut_ready"]):
-                full = self.stale == "full" or not self.digest_svg.exists()
-                self.stale = None
-                self._prepare(full=full)
+            else:
+                self._after_task()
 
     # ---- background preparation ----------------------------------------
     def _prepare(self, full: bool):
@@ -340,6 +366,10 @@ class Runner:
                 else:
                     self.st["message"] = classify_exit(code, out)[1]
 
+            if self._machine_ready():
+                options = {**settings_mod.to_options(self.settings, self.st["mode"]), "mode": "res_home"}
+                self._run_in_process("Returning home", options, self.resume_svg, done)
+                return
             args = [str(self.resume_svg), "--mode", "res_home", "-o", os.devnull]
             self._spawn("task", "Returning home", args + settings_mod.to_args(self.settings, self.st["mode"]), done)
 
@@ -353,10 +383,30 @@ class Runner:
             self._require_idle()
             manual_cmd, label = MANUAL[cmd]
 
+            if self._machine_ready():
+                options = {**settings_mod.to_options(s), "mode": "manual", "manual_cmd": manual_cmd}
+                self._run_in_process(label, options, None, lambda code, msg: self.st.update(message=msg))
+                return
+
             def done(code, out):
                 self.st["message"] = "" if code == 0 else classify_exit(code, out)[1]
 
             self._spawn("task", label, ["--mode", "manual", "--manual_cmd", manual_cmd] + settings_mod.to_args(s), done)
+
+    def poweroff(self) -> None:
+        """Shut the Pi down. Refused while a job runs; a paused job survives and can be resumed after boot."""
+        with self.lock:
+            if self.st["state"] == "plotting":
+                raise Busy("Pause the job before shutting down.")
+            self._require_idle()
+            self.proc, self.kind, self.label = object(), "task", "Shutting down"
+            self._save()
+
+            def later():
+                time.sleep(self.power_delay)
+                subprocess.run(self.power_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+            threading.Thread(target=later, daemon=True).start()
 
     def shutdown(self, timeout: float = 60) -> None:
         with self.lock:
@@ -364,8 +414,8 @@ class Runner:
             if kind == "background" or self.bg_steps:
                 self._stop_background()
                 return
-            if proc and proc.poll() is None and kind == "plot":
+            if kind == "plot" and proc and proc.poll() is None:
                 self.pause_requested = True
                 proc.send_signal(signal.SIGINT)
-        if reader and proc:
+        if reader and isinstance(proc, subprocess.Popen):
             reader.join(timeout)

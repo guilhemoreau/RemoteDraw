@@ -143,6 +143,12 @@ class ServerTest(unittest.TestCase):
         status, body, _ = self.req("POST", "/api/cut")
         self.assertEqual((status, body["error"]), (409, "Nothing to cut in this file."))
 
+    def test_poweroff_conflict_while_plotting(self):
+        self.upload()
+        os.environ["FAKE_AXICLI"] = "slow"
+        self.req("POST", "/api/plot")
+        self.assertEqual(self.req("POST", "/api/poweroff")[0], 409)
+
     def test_manual_bad_cmd(self):
         self.assertEqual(self.req("POST", "/api/manual", {"cmd": "dance"})[0], 400)
         self.assertEqual(self.req("POST", "/api/manual", {"cmd": "pen_up", "settings": {"pen_pos_up": 999}})[0], 400)

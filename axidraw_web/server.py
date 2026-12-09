@@ -9,7 +9,8 @@ from .runner import Busy, Runner
 
 MAX_UPLOAD = 20 * 1024 * 1024
 INDEX = Path(__file__).with_name("static") / "index.html"
-ACTIONS = {"/api/plot": "plot", "/api/cut": "cut", "/api/pause": "pause", "/api/resume": "resume", "/api/cancel": "cancel"}
+ACTIONS = {"/api/plot": "plot", "/api/cut": "cut", "/api/pause": "pause", "/api/resume": "resume",
+           "/api/cancel": "cancel", "/api/poweroff": "poweroff"}
 
 
 class Handler(BaseHTTPRequestHandler):

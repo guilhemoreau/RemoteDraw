@@ -6,6 +6,7 @@ import sys
 import threading
 from pathlib import Path
 
+from .machine import Machine
 from .runner import Runner
 from .server import make_server
 
@@ -18,7 +19,9 @@ def main(argv=None):
     p.add_argument("--axicli", default="axicli", help="axicli command (may include arguments)")
     args = p.parse_args(argv)
 
-    runner = Runner(Path(args.data), shlex.split(args.axicli))
+    machine = Machine()
+    machine.warm()
+    runner = Runner(Path(args.data), shlex.split(args.axicli), machine=machine)
     server = make_server(runner, args.host, args.port)
 
     def stop(signum, frame):

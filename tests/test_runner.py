@@ -13,6 +13,17 @@ FAKE = [sys.executable, str(Path(__file__).with_name("fake_axicli.py"))]
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm"><path d="M0 0L10 10"/></svg>'
 
 
+class FakeMachine:
+    """In-process AxiDraw stand-in: records (options, svg) and answers with a fixed code."""
+    def __init__(self, ready=True, code=0, delay=0.05):
+        self.ready, self.code, self.delay, self.calls = ready, code, delay, []
+
+    def run(self, options, svg=None):
+        self.calls.append((dict(options), svg))
+        time.sleep(self.delay)
+        return self.code, ("" if self.code == 0 else "Failed to connect to AxiDraw.")
+
+
 def wait_for(runner, pred, timeout=5):
     end = time.time() + timeout
     while time.time() < end:
@@ -38,8 +49,8 @@ class RunnerTest(unittest.TestCase):
             r.shutdown(5)
         self.tmp.cleanup()
 
-    def runner(self):
-        r = Runner(self.dir, FAKE)
+    def runner(self, **kw):
+        r = Runner(self.dir, FAKE, **kw)
         self.runners.append(r)
         return r
 
@@ -348,6 +359,56 @@ class RunnerTest(unittest.TestCase):
         (self.dir / "cut-preview.svg").unlink()
         r2 = self.runner()
         wait_for(r2, lambda s: s["cut_ready"] and not s["background"] and (self.dir / "cut-preview.svg").exists())
+
+    def test_manual_uses_machine(self):
+        m = FakeMachine()
+        r = self.runner(machine=m)
+        r.manual("pen_down", {"pen_pos_down": 20})
+        self.assertTrue(r.state()["busy"])
+        wait_for(r, lambda s: not s["busy"])
+        opts, svg = m.calls[-1]
+        self.assertEqual((opts["mode"], opts["manual_cmd"], opts["pen_pos_down"], svg), ("manual", "lower_pen", 20, None))
+        self.assertFalse(self.calls_with("--manual_cmd"))  # no subprocess
+
+    def test_manual_machine_error(self):
+        r = self.runner(machine=FakeMachine(code=101))
+        r.manual("pen_up")
+        st = wait_for(r, lambda s: not s["busy"])
+        self.assertEqual(st["message"], "Failed to connect to AxiDraw.")
+
+    def test_manual_falls_back_when_machine_not_ready(self):
+        r = self.runner(machine=FakeMachine(ready=False))
+        r.manual("pen_up")
+        wait_for(r, lambda s: not s["busy"])
+        self.assertTrue(self.calls_with("--manual_cmd"))
+
+    def test_cancel_uses_machine(self):
+        m = FakeMachine()
+        r = self.paused()
+        r.machine = m
+        r.cancel()
+        st = wait_for(r, lambda s: s["state"] == "ready" and not s["busy"])
+        opts, svg = m.calls[-1]
+        self.assertEqual(opts["mode"], "res_home")
+        self.assertTrue(str(svg).endswith("resume.svg"))
+        self.assertFalse((self.dir / "resume.svg").exists())
+
+    def test_poweroff_refused_while_plotting(self):
+        r = self.ready("slow")
+        r.plot()
+        with self.assertRaises(Busy):
+            r.poweroff()
+
+    def test_poweroff_runs_command(self):
+        marker = Path(self.tmp.name) / "off"
+        r = Runner(self.dir, FAKE, power_cmd=[sys.executable, "-c", f"open({str(marker)!r}, 'w')"], power_delay=0)
+        self.runners.append(r)
+        r.poweroff()
+        end = time.time() + 5
+        while not marker.exists() and time.time() < end:
+            time.sleep(0.02)
+        self.assertTrue(marker.exists())
+        self.assertEqual(r.state()["busy_label"], "Shutting down")
 
     def test_state_persists(self):
         r = self.ready("done")
