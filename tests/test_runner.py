@@ -86,6 +86,7 @@ class RunnerTest(unittest.TestCase):
         self.assertAlmostEqual(st["cut_estimate_s"], 7.234)
         self.assertEqual(st["cut_stats"], {"shapes": 1, "holes": 1, "lines": 1})
         self.assertTrue((self.dir / "cut.svg").exists())
+        self.assertIn(b'class="knife"', (self.dir / "cut-preview.svg").read_bytes())
 
     def test_upload_rejects_non_svg(self):
         r = self.runner()

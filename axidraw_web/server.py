@@ -66,8 +66,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/settings":
             self._json(self.runner.get_settings())
         elif path == "/api/file":
-            cut = parse_qs(url.query).get("kind") == ["cut"]
-            f = self.runner.cut_svg if cut else self.runner.current
+            kind = (parse_qs(url.query).get("kind") or [""])[0]
+            f = {"cut": self.runner.cut_svg, "preview": self.runner.cut_preview}.get(kind, self.runner.current)
             if self.runner.state()["state"] == "empty" or not f.exists():
                 self._error(404, "No file.")
             else:

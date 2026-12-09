@@ -70,6 +70,7 @@ class Runner:
     resume_tmp = property(lambda self: self.dir / "resume.tmp")
     digest_svg = property(lambda self: self.dir / "digest.svg")
     cut_svg = property(lambda self: self.dir / "cut.svg")
+    cut_preview = property(lambda self: self.dir / "cut-preview.svg")
 
     def job_file(self):
         return self.cut_svg if self.st["mode"] == "cut" else self.current
@@ -218,10 +219,10 @@ class Runner:
 
         def work():
             try:
-                data, stats = knife.build(self.digest_svg.read_bytes(), s)
+                data, stats, preview = knife.build(self.digest_svg.read_bytes(), s)
                 error = ""
             except (OSError, ValueError) as e:
-                data, stats, error = None, None, str(e)
+                data, stats, preview, error = None, None, None, str(e)
             with self.lock:
                 if gen != self.bg_gen:
                     return
@@ -230,9 +231,10 @@ class Runner:
                     self.bg_steps = []
                     self.st.update(cut_ready=False, cut_stats=None, cut_message=error)
                 else:
-                    tmp = self.dir / "cut.svg.tmp"
-                    tmp.write_bytes(data)
-                    os.replace(tmp, self.cut_svg)
+                    for target, content in ((self.cut_preview, preview), (self.cut_svg, data)):
+                        tmp = target.with_name(target.name + ".tmp")
+                        tmp.write_bytes(content)
+                        os.replace(tmp, target)
                     self.st.update(cut_ready=True, cut_stats=stats, cut_message="")
                 self._save()
                 self._next_background()
@@ -256,7 +258,7 @@ class Runner:
             tmp = self.dir / "current.svg.tmp"
             tmp.write_bytes(data)
             os.replace(tmp, self.current)
-            for f in (self.resume_svg, self.digest_svg, self.cut_svg):
+            for f in (self.resume_svg, self.digest_svg, self.cut_svg, self.cut_preview):
                 f.unlink(missing_ok=True)
             size = svg_size_mm(data) or (None, None)
             self.st.update(state="ready", mode="plot", filename=clean_filename(filename), width_mm=size[0],

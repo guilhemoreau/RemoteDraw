@@ -129,13 +129,32 @@ class TestGeometry(unittest.TestCase):
 
 class TestBuild(unittest.TestCase):
     def test_build_real_digest(self):
-        svg, stats = knife.build((FIX / "digest.svg").read_bytes(), {
+        svg, stats, _ = knife.build((FIX / "digest.svg").read_bytes(), {
             "cut_type": "auto", "cut_passes": 1, "blade_offset": 0.25, "cut_overlap": 2})
         self.assertEqual(stats, {"shapes": 1, "holes": 1, "lines": 1})
         w, h, polys = knife.parse_digest(svg)
         self.assertAlmostEqual(w, 100, places=2)
         self.assertEqual(len(polys), 3)
         self.assertIn(b'width="100.000mm"', svg)
+
+    def test_build_preview_layers(self):
+        cut, _, preview = knife.build((FIX / "digest.svg").read_bytes(), {
+            "cut_type": "auto", "cut_passes": 1, "blade_offset": 0.25, "cut_overlap": 2})
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(preview)
+        self.assertEqual(root.get("viewBox"), "0 0 100.000 60.000")
+        groups = {g.get("class"): g for g in root.iter("{http://www.w3.org/2000/svg}g")}
+        self.assertEqual(set(groups), {"line", "knife"})
+        line = list(groups["line"])
+        knife_paths = list(groups["knife"])
+        self.assertEqual(len(line), 3)
+        # knife layer is exactly the cut file's paths
+        self.assertEqual([p.get("points") for p in knife_paths],
+                         [p.get("points") for p in ET.fromstring(cut).iter("{http://www.w3.org/2000/svg}polyline")])
+        # tip line of the closed square includes the overlap: longer than its 160 mm perimeter
+        pts = [tuple(map(float, xy.split(","))) for xy in line[1].get("points").split()]
+        length = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+        self.assertAlmostEqual(length, 162, places=3)
 
     def test_build_empty_raises(self):
         empty = b'<svg xmlns="http://www.w3.org/2000/svg" width="1in" height="1in" viewBox="0 0 1 1"></svg>'

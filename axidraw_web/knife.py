@@ -54,6 +54,21 @@ def parse_digest(data: bytes):
     return w, h, polys
 
 
+def _points(pts):
+    return " ".join(f"{x:.4f},{y:.4f}" for x, y in pts)
+
+
+def preview_svg(width_mm, height_mm, tips, pivots) -> bytes:
+    """Two layers for the UI: class "line" = where the blade tip cuts, class "knife" = holder (pivot) path."""
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width_mm:.3f} {height_mm:.3f}">',
+           '<g class="line">']
+    out += [f'<polyline points="{_points(p)}"/>' for p in tips]
+    out += ['</g>', '<g class="knife">']
+    out += [f'<polyline points="{_points(p)}"/>' for p in pivots]
+    out += ['</g>', '</svg>', '']
+    return "\n".join(out).encode()
+
+
 def write_svg(width_mm, height_mm, polylines) -> bytes:
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -62,7 +77,7 @@ def write_svg(width_mm, height_mm, polylines) -> bytes:
         '<g fill="none" stroke="#000" stroke-width="0.2" stroke-linejoin="round">',
     ]
     for pts in polylines:
-        lines.append('<polyline points="' + " ".join(f"{x:.4f},{y:.4f}" for x, y in pts) + '"/>')
+        lines.append(f'<polyline points="{_points(pts)}"/>')
     lines += ["</g>", "</svg>", ""]
     return "\n".join(lines).encode()
 
@@ -214,19 +229,22 @@ def pivot_path(tip, offset):
 
 
 def build(digest: bytes, s: dict):
-    """Digest SVG + cut settings -> (cut SVG bytes in mm, stats {shapes, holes, lines})."""
+    """Digest SVG + cut settings -> (cut SVG bytes in mm, stats {shapes, holes, lines}, preview SVG bytes)."""
     width, height, polys = parse_digest(digest)
     items = order(classify(polys, s["cut_type"]))
     if not items:
         raise ValueError("Nothing to cut in this file.")
-    out = []
+    out, tips = [], []
     for it in items:
         if it.closed:
             ring = start_at_corner(orient(it.points, it.kind))
+            tip = tip_path(ring, 1, s["cut_overlap"])
             out.append(pivot_path(tip_path(ring, s["cut_passes"], s["cut_overlap"]), s["blade_offset"]))
         else:
+            tip = list(it.points)
             path = pivot_path(it.points, s["blade_offset"])
             out += [path] * s["cut_passes"]  # lift between passes: a drag knife can't reverse
+        tips.append(tip)
     stats = {name: sum(1 for i in items if i.kind == kind)
              for name, kind in (("shapes", "shape"), ("holes", "hole"), ("lines", "line"))}
-    return write_svg(width, height, out), stats
+    return write_svg(width, height, out), stats, preview_svg(width, height, tips, out)
