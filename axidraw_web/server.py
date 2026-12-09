@@ -1,5 +1,6 @@
 """HTTP server: one static page and a small JSON API over a Runner."""
 import json
+from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -8,7 +9,7 @@ from .runner import Busy, Runner
 
 MAX_UPLOAD = 20 * 1024 * 1024
 INDEX = Path(__file__).with_name("static") / "index.html"
-ACTIONS = {"/api/plot": "plot", "/api/pause": "pause", "/api/resume": "resume", "/api/cancel": "cancel"}
+ACTIONS = {"/api/plot": "plot", "/api/cut": "cut", "/api/pause": "pause", "/api/resume": "resume", "/api/cancel": "cancel"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -56,7 +57,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- routes ------------------------------------------------------
     def do_GET(self):
-        path = urlsplit(self.path).path
+        url = urlsplit(self.path)
+        path = url.path
         if path in ("/", "/index.html"):
             self._send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
         elif path == "/api/state":
@@ -64,7 +66,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/settings":
             self._json(self.runner.get_settings())
         elif path == "/api/file":
-            f = self.runner.current
+            cut = parse_qs(url.query).get("kind") == ["cut"]
+            f = self.runner.cut_svg if cut else self.runner.current
             if self.runner.state()["state"] == "empty" or not f.exists():
                 self._error(404, "No file.")
             else:

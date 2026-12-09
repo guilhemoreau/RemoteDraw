@@ -18,6 +18,7 @@ class ServerTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["FAKE_LOG"] = str(Path(self.tmp.name) / "log.jsonl")
         os.environ["FAKE_AXICLI"] = "done"
+        os.environ.pop("FAKE_DIGEST", None)
         self.runner = Runner(Path(self.tmp.name) / "data", FAKE)
         self.server = make_server(self.runner, "127.0.0.1", 0)
         self.port = self.server.server_address[1]
@@ -109,6 +110,35 @@ class ServerTest(unittest.TestCase):
             time.sleep(0.05)
         status, body, _ = self.req("POST", "/api/cancel")
         self.assertEqual((status, body["busy"]), (200, True))
+
+    def wait_state(self, pred, timeout=5):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = self.req("GET", "/api/state")[1]
+            if pred(st):
+                return st
+            time.sleep(0.05)
+        raise AssertionError(st)
+
+    def test_cut_flow(self):
+        self.upload()
+        st = self.wait_state(lambda s: s["cut_ready"] and not s["background"])
+        status, data, ctype = self.req("GET", "/api/file?kind=cut")
+        self.assertEqual((status, ctype), (200, "image/svg+xml"))
+        self.assertIn(b"<polyline", data)
+        status, body, _ = self.req("POST", "/api/cut")
+        self.assertEqual((status, body["mode"]), (200, "cut"))
+        self.wait_state(lambda s: s["state"] == "done")
+
+    def test_cut_file_missing(self):
+        self.assertEqual(self.req("GET", "/api/file?kind=cut")[0], 404)
+
+    def test_cut_before_ready_conflict(self):
+        os.environ["FAKE_DIGEST"] = "empty"
+        self.upload()
+        self.wait_state(lambda s: not s["background"])
+        status, body, _ = self.req("POST", "/api/cut")
+        self.assertEqual((status, body["error"]), (409, "Nothing to cut in this file."))
 
     def test_manual_bad_cmd(self):
         self.assertEqual(self.req("POST", "/api/manual", {"cmd": "dance"})[0], 400)
