@@ -237,7 +237,11 @@ class Runner:
             if code != 0 or not self.digest_svg.exists():
                 self.bg_steps = []
                 self.st["cut_message"] = classify_exit(1, out)[1]
-        self._spawn("background", "Preparing cut", [str(self.current), "--digest", "2", "-o", str(self.digest_svg)], done)
+        # Model sets the travel limits the digest is clipped to; rotation must match the plot.
+        args = [str(self.current), "--digest", "2", "-o", str(self.digest_svg), "--model", str(self.settings["model"])]
+        if not self.settings["auto_rotate"]:
+            args.append("--no_rotate")
+        self._spawn("background", "Preparing cut", args, done)
 
     def _bg_build_cut(self):
         gen, s = self.bg_gen, dict(self.settings)

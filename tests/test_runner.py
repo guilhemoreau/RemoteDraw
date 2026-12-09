@@ -305,6 +305,15 @@ class RunnerTest(unittest.TestCase):
         self.assertFalse(st["cut_ready"])
         self.assertEqual(st["cut_message"], "Unable to parse SVG.")
 
+    def test_digest_uses_machine_model_and_rotation(self):
+        r = self.runner()
+        r.set_settings({"model": 2, "auto_rotate": False})
+        r.upload("a.svg", SVG)
+        wait_for(r, lambda s: not s["background"])
+        call = self.calls_with("--digest")[-1]
+        self.assertEqual(call[call.index("--model") + 1], "2")
+        self.assertIn("--no_rotate", call)
+
     def test_cut_settings_rebuild_without_digest(self):
         r = self.ready("done")
         before = (len(self.calls_with("--digest")), len(self.calls_with("--preview", "current.svg")),
