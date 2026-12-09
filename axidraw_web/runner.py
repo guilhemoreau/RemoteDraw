@@ -1,24 +1,32 @@
-"""Plot state machine. One axicli child process at a time."""
+"""Job state machine. One axicli child process at a time.
+
+Kinds of child work:
+  "plot"       - a plot or cut run (pause = SIGINT, axicli saves progress)
+  "task"       - short hardware command (manual, return home); blocks other actions
+  "background" - estimates and cut-path preparation; any action pre-empts it
+"""
 import json
 import os
-import re
 import signal
 import subprocess
 import threading
 import time
 from pathlib import Path
 
+from . import knife
 from . import settings as settings_mod
 from .parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm
 
-PERSISTED = ("state", "filename", "width_mm", "height_mm", "estimate_s", "elapsed_base", "progress", "message")
+PERSISTED = ("state", "mode", "filename", "width_mm", "height_mm", "estimate_s", "elapsed_base", "progress",
+             "message", "cut_ready", "cut_estimate_s", "cut_stats", "cut_message")
 MANUAL = {
     "pen_up": ("raise_pen", "Raising pen"),
     "pen_down": ("lower_pen", "Lowering pen"),
     "motors_off": ("disable_xy", "Turning motors off"),
     "home": ("walk_home", "Returning home"),
 }
-UPLOADABLE = ("empty", "ready", "done", "error")
+IDLE = ("ready", "done", "error")
+UPLOADABLE = ("empty",) + IDLE
 
 
 class Busy(Exception):
@@ -38,14 +46,16 @@ class Runner:
         self.axicli = list(axicli)
         self.lock = threading.RLock()
         self.proc = None
-        self.kind = None  # "plot" | "estimate" | "task"
+        self.kind = None
         self.reader = None
+        self.label = ""
         self.started_at = None
-        self.busy_label = ""
         self.pause_requested = False
+        self.bg_steps = []
+        self.bg_gen = 0
         self.settings = settings_mod.load(self.dir / "settings.json")
         self.st = {k: None for k in PERSISTED}
-        self.st.update(state="empty", elapsed_base=0, message="")
+        self.st.update(state="empty", mode="plot", elapsed_base=0, message="", cut_ready=False, cut_message="")
         try:
             stored = json.loads((self.dir / "state.json").read_text())
             self.st.update({k: stored[k] for k in PERSISTED if k in stored})
@@ -53,18 +63,15 @@ class Runner:
             pass
         self.recover()
 
-    # ---- paths -------------------------------------------------------
-    @property
-    def current(self):
-        return self.dir / "current.svg"
+    # ---- files -------------------------------------------------------
+    current = property(lambda self: self.dir / "current.svg")
+    resume_svg = property(lambda self: self.dir / "resume.svg")
+    resume_tmp = property(lambda self: self.dir / "resume.tmp")
+    digest_svg = property(lambda self: self.dir / "digest.svg")
+    cut_svg = property(lambda self: self.dir / "cut.svg")
 
-    @property
-    def resume_svg(self):
-        return self.dir / "resume.svg"
-
-    @property
-    def resume_tmp(self):
-        return self.dir / "resume.tmp"
+    def job_file(self):
+        return self.cut_svg if self.st["mode"] == "cut" else self.current
 
     # ---- state -------------------------------------------------------
     def recover(self):
@@ -73,8 +80,12 @@ class Runner:
                 self.st["state"] = "paused" if self.resume_svg.exists() else "error"
                 self.st["message"] = "Server restarted during plot."
             if self.st["state"] != "empty" and not self.current.exists():
-                self.st.update(state="empty", filename=None, message="")
+                self.st.update(state="empty", filename=None, message="", cut_ready=False)
+            if self.st["cut_ready"] and not self.cut_svg.exists():
+                self.st["cut_ready"] = False
             self._save()
+            if self.st["state"] in IDLE and (not self.st["cut_ready"] or self.st["estimate_s"] is None):
+                self._prepare(full=True)
 
     def _save(self):
         settings_mod.write_json_atomic(self.dir / "state.json", {k: self.st[k] for k in PERSISTED})
@@ -86,8 +97,9 @@ class Runner:
             if self.st["state"] == "plotting" and self.started_at:
                 elapsed += time.time() - self.started_at
             out["elapsed_s"] = round(elapsed)
-            out["busy"] = self.kind in ("estimate", "task")
-            out["busy_label"] = self.busy_label if out["busy"] else ""
+            out["busy"] = self.kind == "task"
+            out["background"] = self.kind == "background" or bool(self.bg_steps)
+            out["busy_label"] = self.label if self.kind in ("task", "background") else ""
             return out
 
     def get_settings(self) -> dict:
@@ -97,33 +109,37 @@ class Runner:
     def set_settings(self, data: dict) -> dict:
         with self.lock:
             merged = settings_mod.validate({**self.settings, **data})
+            changed = {k for k in merged if merged[k] != self.settings[k]}
             self.settings = merged
             settings_mod.save(self.dir / "settings.json", merged)
-            if self.st["state"] in ("ready", "done") and self.kind in (None, "estimate"):
-                self._estimate()
+            if changed and self.st["state"] in IDLE and self.kind in (None, "background"):
+                self._prepare(full=not changed <= set(settings_mod.CUT_ONLY))
             return dict(merged)
 
     # ---- child processes ---------------------------------------------
-    def _require_idle(self):
-        if self.kind == "estimate":
-            self._stop_estimate()
+    def _require_idle(self, keep_background=False):
         if self.kind == "plot":
-            raise Busy("A plot is running.")
+            raise Busy("A job is running.")
         if self.kind == "task":
-            raise Busy(f"{self.busy_label or 'Busy'}, please wait.")
+            raise Busy(f"{self.label or 'Busy'}, please wait.")
+        if not keep_background:
+            self._stop_background()
 
-    def _stop_estimate(self):
-        proc = self.proc
-        self.proc, self.kind, self.busy_label = None, None, ""
-        if proc and proc.poll() is None:
-            proc.kill()
+    def _stop_background(self):
+        self.bg_gen += 1
+        self.bg_steps = []
+        if self.kind == "background":
+            proc = self.proc
+            self.proc, self.kind, self.label = None, None, ""
+            if proc and proc.poll() is None:
+                proc.kill()
 
     def _spawn(self, kind, label, args, on_exit):
         proc = subprocess.Popen(
             self.axicli + args, cwd=self.dir, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
-        self.proc, self.kind, self.busy_label = proc, kind, label
+        self.proc, self.kind, self.label = proc, kind, label
         self.reader = threading.Thread(target=self._read, args=(proc, on_exit), daemon=True)
         self.reader.start()
 
@@ -143,49 +159,113 @@ class Runner:
         code = proc.wait()
         with self.lock:
             if self.proc is not proc:
-                return  # superseded (estimate killed)
-            self.proc, self.kind, self.busy_label = None, None, ""
+                return  # killed background work
+            kind = self.kind
+            self.proc, self.kind, self.label = None, None, ""
             on_exit(code, "".join(chunks))
             self._save()
+            if kind == "background":
+                self._next_background()
+
+    # ---- background preparation ----------------------------------------
+    def _prepare(self, full: bool):
+        """(Re)compute estimates and the cut path. full=False: only cut settings changed."""
+        self._stop_background()
+        steps = []
+        if full:
+            steps.append(self._bg_estimate_plot)
+        if full or not self.digest_svg.exists():
+            steps.append(self._bg_digest)
+        steps += [self._bg_build_cut, self._bg_estimate_cut]
+        self.st["cut_ready"] = False
+        self.st["cut_estimate_s"] = None
+        if full:
+            self.st["estimate_s"] = None
+        self.bg_steps = steps
+        self._next_background()
+
+    def _next_background(self):
+        if self.bg_steps and self.kind is None:
+            self.bg_steps.pop(0)()
+
+    def _bg_estimate_plot(self):
+        def done(code, out):
+            self.st["estimate_s"] = parse_estimate(out) if code == 0 else None
+        args = [str(self.current), "--preview", "--report_time", "-o", os.devnull]
+        self._spawn("background", "Estimating", args + settings_mod.to_args(self.settings), done)
+
+    def _bg_digest(self):
+        self.digest_svg.unlink(missing_ok=True)
+
+        def done(code, out):
+            if code != 0 or not self.digest_svg.exists():
+                self.bg_steps = []
+                self.st["cut_message"] = classify_exit(1, out)[1]
+        self._spawn("background", "Preparing cut", [str(self.current), "--digest", "2", "-o", str(self.digest_svg)], done)
+
+    def _bg_build_cut(self):
+        gen, s = self.bg_gen, dict(self.settings)
+        self.kind, self.label = "background", "Preparing cut"
+
+        def work():
+            try:
+                data, stats = knife.build(self.digest_svg.read_bytes(), s)
+                error = ""
+            except (OSError, ValueError) as e:
+                data, stats, error = None, None, str(e)
+            with self.lock:
+                if gen != self.bg_gen:
+                    return
+                self.kind, self.label = None, ""
+                if data is None:
+                    self.bg_steps = []
+                    self.st.update(cut_ready=False, cut_stats=None, cut_message=error)
+                else:
+                    tmp = self.dir / "cut.svg.tmp"
+                    tmp.write_bytes(data)
+                    os.replace(tmp, self.cut_svg)
+                    self.st.update(cut_ready=True, cut_stats=stats, cut_message="")
+                self._save()
+                self._next_background()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _bg_estimate_cut(self):
+        def done(code, out):
+            self.st["cut_estimate_s"] = parse_estimate(out) if code == 0 else None
+        args = [str(self.cut_svg), "--preview", "--report_time", "-o", os.devnull]
+        self._spawn("background", "Estimating", args + settings_mod.to_args(self.settings, "cut"), done)
 
     # ---- actions -----------------------------------------------------
     def upload(self, filename: str, data: bytes) -> None:
         with self.lock:
             if self.st["state"] not in UPLOADABLE:
-                raise Busy("Cancel or finish the current plot first.")
-            self._require_idle()
+                raise Busy("Cancel or finish the current job first.")
+            self._require_idle(keep_background=True)
             if not is_svg(data):
                 raise Busy("This file is not an SVG.")
+            self._stop_background()
             tmp = self.dir / "current.svg.tmp"
             tmp.write_bytes(data)
             os.replace(tmp, self.current)
-            self.resume_svg.unlink(missing_ok=True)
+            for f in (self.resume_svg, self.digest_svg, self.cut_svg):
+                f.unlink(missing_ok=True)
             size = svg_size_mm(data) or (None, None)
-            self.st.update(state="ready", filename=clean_filename(filename), width_mm=size[0],
-                           height_mm=size[1], estimate_s=None, elapsed_base=0, progress=None, message="")
-            self._estimate()
+            self.st.update(state="ready", mode="plot", filename=clean_filename(filename), width_mm=size[0],
+                           height_mm=size[1], elapsed_base=0, progress=None, message="",
+                           cut_stats=None, cut_message="")
+            self._prepare(full=True)
             self._save()
 
-    def _estimate(self):
-        if self.kind == "estimate":
-            self._stop_estimate()
-        self.st["estimate_s"] = None
-
-        def done(code, out):
-            self.st["estimate_s"] = parse_estimate(out) if code == 0 else None
-
-        args = [str(self.current), "--preview", "--report_time", "-o", os.devnull] + settings_mod.to_args(self.settings)
-        self._spawn("estimate", "Estimating", args, done)
-
-    def _start_plot(self, args):
+    def _start_job(self, args):
         self.resume_tmp.unlink(missing_ok=True)
         self.started_at = time.time()
         self.pause_requested = False
         self.st.update(state="plotting", message="")
-        self._spawn("plot", "", args + settings_mod.to_args(self.settings) + ["--progress", "-o", str(self.resume_tmp)], self._plot_exit)
+        tail = settings_mod.to_args(self.settings, self.st["mode"]) + ["--progress", "-o", str(self.resume_tmp)]
+        self._spawn("plot", "", args + tail, self._job_exit)
         self._save()
 
-    def _plot_exit(self, code, out):
+    def _job_exit(self, code, out):
         state, message = classify_exit(code, out)
         if state == "error" and self.pause_requested and not self.resume_tmp.exists():
             # Paused before axicli was ready: nothing was drawn by this run.
@@ -200,33 +280,46 @@ class Runner:
             self.resume_svg.unlink(missing_ok=True)
         self.st.update(state=state, message=message)
 
+    def _new_job(self, mode):
+        state = self.st["state"]
+        if state == "empty":
+            raise Busy("Upload a file first.")
+        if state == "paused":
+            raise Busy("Resume or cancel the paused job first.")
+        if state not in IDLE:
+            raise Busy("A job is running.")
+        if mode == "cut" and not (self.st["cut_ready"] and self.cut_svg.exists()):
+            raise Busy(self.st["cut_message"] or "The cut path is still being prepared.")
+        self._require_idle()
+        self.st.update(mode=mode, elapsed_base=0, progress=0)
+        self._start_job([str(self.job_file())])
+
     def plot(self) -> None:
         with self.lock:
-            if self.st["state"] not in ("ready", "done", "error") or not self.current.exists():
-                raise Busy("Upload a file first." if self.st["state"] == "empty" else "Resume or cancel the paused plot first."
-                           if self.st["state"] == "paused" else "A plot is running.")
-            self._require_idle()
-            self.st.update(elapsed_base=0, progress=0)
-            self._start_plot([str(self.current)])
+            self._new_job("plot")
+
+    def cut(self) -> None:
+        with self.lock:
+            self._new_job("cut")
 
     def resume(self) -> None:
         with self.lock:
             if self.st["state"] != "paused" or not self.resume_svg.exists():
-                raise Busy("There is no paused plot.")
+                raise Busy("There is no paused job.")
             self._require_idle()
-            self._start_plot([str(self.resume_svg), "--mode", "res_plot"])
+            self._start_job([str(self.resume_svg), "--mode", "res_plot"])
 
     def pause(self) -> None:
         with self.lock:
             if self.kind != "plot" or not self.proc:
-                raise Busy("Nothing is plotting.")
+                raise Busy("Nothing is running.")
             self.pause_requested = True
             self.proc.send_signal(signal.SIGINT)
 
     def cancel(self) -> None:
         with self.lock:
             if self.st["state"] != "paused":
-                raise Busy("There is no paused plot.")
+                raise Busy("There is no paused job.")
             self._require_idle()
 
             def done(code, out):
@@ -236,33 +329,34 @@ class Runner:
                 else:
                     self.st["message"] = classify_exit(code, out)[1]
 
-            args = [str(self.resume_svg), "--mode", "res_home", "-o", os.devnull] + settings_mod.to_args(self.settings)
-            self._spawn("task", "Returning home", args, done)
+            args = [str(self.resume_svg), "--mode", "res_home", "-o", os.devnull]
+            self._spawn("task", "Returning home", args + settings_mod.to_args(self.settings, self.st["mode"]), done)
 
     def manual(self, cmd: str, overrides: dict = None) -> None:
         if cmd not in MANUAL:
             raise ValueError(f"cmd: unknown command {cmd!r}")
         with self.lock:
             if self.st["state"] in ("plotting", "paused"):
-                raise Busy("Not available while a plot is running or paused.")
+                raise Busy("Not available while a job is running or paused.")
             s = settings_mod.validate({**self.settings, **(overrides or {})})
             self._require_idle()
             manual_cmd, label = MANUAL[cmd]
 
             def done(code, out):
                 self.st["message"] = "" if code == 0 else classify_exit(code, out)[1]
+                if self.st["state"] in IDLE and not self.st["cut_ready"]:
+                    self._prepare(full=True)
 
             self._spawn("task", label, ["--mode", "manual", "--manual_cmd", manual_cmd] + settings_mod.to_args(s), done)
 
     def shutdown(self, timeout: float = 60) -> None:
         with self.lock:
             proc, kind, reader = self.proc, self.kind, self.reader
-            if proc and proc.poll() is None:
-                if kind == "plot":
-                    self.pause_requested = True
-                    proc.send_signal(signal.SIGINT)
-                elif kind == "estimate":
-                    self._stop_estimate()
-                    return
+            if kind == "background" or self.bg_steps:
+                self._stop_background()
+                return
+            if proc and proc.poll() is None and kind == "plot":
+                self.pause_requested = True
+                proc.send_signal(signal.SIGINT)
         if reader and proc:
             reader.join(timeout)

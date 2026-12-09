@@ -26,6 +26,17 @@ def err(msg):
     sys.stderr.flush()
 
 
+if "--digest" in args:
+    fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "digest.svg")
+    data = open(fixture).read()
+    if os.environ.get("FAKE_DIGEST") == "empty":
+        data = '<svg xmlns="http://www.w3.org/2000/svg" width="1in" height="1in" viewBox="0 0 1 1"></svg>'
+    if os.environ.get("FAKE_DIGEST") == "fail":
+        err("Unable to parse SVG.\n")
+        sys.exit(1)
+    with open(out_file, "w") as f:
+        f.write(data)
+    sys.exit(0)
 if "--preview" in args:
     print("Estimated print time: 7.234 Seconds")
     sys.exit(0)

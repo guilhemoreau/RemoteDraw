@@ -30,6 +30,7 @@ class RunnerTest(unittest.TestCase):
         self.log = Path(self.tmp.name) / "log.jsonl"
         os.environ["FAKE_LOG"] = str(self.log)
         os.environ["FAKE_AXICLI"] = "done"
+        os.environ.pop("FAKE_DIGEST", None)
         self.runners = []
 
     def tearDown(self):
@@ -48,12 +49,15 @@ class RunnerTest(unittest.TestCase):
         return [json.loads(l) for l in self.log.read_text().splitlines()]
 
     def plot_calls(self):
-        return [c for c in self.calls() if "--preview" not in c and "--mode" not in c]
+        return [c for c in self.calls() if "--preview" not in c and "--mode" not in c and "--digest" not in c]
+
+    def calls_with(self, flag, first_suffix=None):
+        return [c for c in self.calls() if flag in c and (first_suffix is None or c[0].endswith(first_suffix))]
 
     def ready(self, behaviour="done"):
         r = self.runner()
         r.upload("drawing.svg", SVG)
-        wait_for(r, lambda s: not s["busy"])
+        wait_for(r, lambda s: not s["background"] and not s["busy"])
         os.environ["FAKE_AXICLI"] = behaviour
         return r
 
@@ -75,8 +79,13 @@ class RunnerTest(unittest.TestCase):
         st = r.state()
         self.assertEqual(st["state"], "ready")
         self.assertAlmostEqual(st["width_mm"], 100)
-        st = wait_for(r, lambda s: not s["busy"])
+        self.assertEqual(st["mode"], "plot")
+        st = wait_for(r, lambda s: not s["background"])
         self.assertAlmostEqual(st["estimate_s"], 7.234)
+        self.assertTrue(st["cut_ready"])
+        self.assertAlmostEqual(st["cut_estimate_s"], 7.234)
+        self.assertEqual(st["cut_stats"], {"shapes": 1, "holes": 1, "lines": 1})
+        self.assertTrue((self.dir / "cut.svg").exists())
 
     def test_upload_rejects_non_svg(self):
         r = self.runner()
@@ -110,7 +119,7 @@ class RunnerTest(unittest.TestCase):
     def test_plot_uses_settings(self):
         r = self.ready("done")
         r.set_settings({"speed_pendown": 40})
-        wait_for(r, lambda s: not s["busy"])
+        wait_for(r, lambda s: not s["background"])
         r.plot()
         wait_for(r, lambda s: s["state"] == "done")
         argv = self.plot_calls()[-1]
@@ -233,6 +242,89 @@ class RunnerTest(unittest.TestCase):
         st = wait_for(r, lambda s: s["state"] != "plotting")
         self.assertEqual(st["state"], "paused")
         self.assertTrue((self.dir / "resume.svg").exists())
+
+    def test_cut_runs_cut_file_with_cut_args(self):
+        r = self.ready("done")
+        r.cut()
+        st = wait_for(r, lambda s: s["state"] == "done")
+        self.assertEqual(st["mode"], "cut")
+        argv = self.plot_calls()[-1]
+        self.assertTrue(argv[0].endswith("cut.svg"))
+        val = lambda k: argv[argv.index(k) + 1]
+        self.assertEqual((val("--speed_pendown"), val("--pen_pos_down"), val("--reordering"), val("--copies")),
+                         ("15", "20", "4", "1"))
+
+    def test_cut_resume_uses_cut_args(self):
+        r = self.ready("slow")
+        r.cut()
+        wait_for(r, lambda s: (s["progress"] or 0) > 0)
+        r.pause()
+        wait_for(r, lambda s: s["state"] == "paused")
+        os.environ["FAKE_AXICLI"] = "done"
+        r.resume()
+        st = wait_for(r, lambda s: s["state"] == "done")
+        self.assertEqual(st["mode"], "cut")
+        argv = self.calls()[-1]
+        self.assertEqual(argv[argv.index("--mode") + 1], "res_plot")
+        self.assertEqual(argv[argv.index("--pen_pos_down") + 1], "20")
+
+    def test_plot_after_cut_is_plot_mode(self):
+        r = self.ready("done")
+        r.cut()
+        wait_for(r, lambda s: s["state"] == "done")
+        r.plot()
+        st = wait_for(r, lambda s: s["state"] == "done" and s["mode"] == "plot")
+        self.assertTrue(self.plot_calls()[-1][0].endswith("current.svg"))
+
+    def test_nothing_to_cut(self):
+        os.environ["FAKE_DIGEST"] = "empty"
+        r = self.ready("done")
+        st = r.state()
+        self.assertFalse(st["cut_ready"])
+        self.assertEqual(st["cut_message"], "Nothing to cut in this file.")
+        with self.assertRaises(Busy):
+            r.cut()
+        r.plot()  # plotting still works
+        wait_for(r, lambda s: s["state"] == "done")
+
+    def test_digest_failure_message(self):
+        os.environ["FAKE_DIGEST"] = "fail"
+        st = self.ready("done").state()
+        self.assertFalse(st["cut_ready"])
+        self.assertEqual(st["cut_message"], "Unable to parse SVG.")
+
+    def test_cut_settings_rebuild_without_digest(self):
+        r = self.ready("done")
+        before = (len(self.calls_with("--digest")), len(self.calls_with("--preview", "current.svg")),
+                  len(self.calls_with("--preview", "cut.svg")))
+        old = (self.dir / "cut.svg").read_bytes()
+        r.set_settings({"blade_offset": 0.5})
+        wait_for(r, lambda s: not s["background"])
+        after = (len(self.calls_with("--digest")), len(self.calls_with("--preview", "current.svg")),
+                 len(self.calls_with("--preview", "cut.svg")))
+        self.assertEqual(after, (before[0], before[1], before[2] + 1))
+        self.assertNotEqual((self.dir / "cut.svg").read_bytes(), old)
+
+    def test_plot_preempts_background(self):
+        r = self.runner()
+        r.upload("drawing.svg", SVG)
+        r.plot()
+        st = wait_for(r, lambda s: s["state"] == "done")
+        self.assertFalse(st["background"])
+
+    def test_cut_waits_for_cut_path(self):
+        r = self.runner()
+        r.upload("drawing.svg", SVG)
+        with self.assertRaisesRegex(Busy, "cut path"):
+            r.cut()
+
+    def test_start_prepares_missing_cut(self):
+        r = self.ready("done")
+        r.shutdown(5)
+        (self.dir / "cut.svg").unlink()
+        r2 = self.runner()
+        st = wait_for(r2, lambda s: s["cut_ready"] and not s["background"])
+        self.assertTrue((self.dir / "cut.svg").exists())
 
     def test_state_persists(self):
         r = self.ready("done")
