@@ -153,6 +153,37 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("nice -n 10", log)
         self.assertIn("axidraw_web.knife_job", log)
 
+    def test_plot_and_estimate_read_plob(self):
+        r = self.ready("done", view="plot")
+        self.assertTrue(self.calls_with("--digest"))
+        digest = self.calls_with("--digest")[-1]
+        self.assertEqual(digest[digest.index("--reordering") + 1], "0")
+        self.assertTrue(self.calls_with("--preview", "digest.svg"))
+        self.assertEqual(self.calls_with("--preview", "current.svg"), [])
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "done")
+        self.assertTrue(self.plot_calls()[-1][0].endswith("digest.svg"))
+
+    def test_plob_rebuilt_on_model_change_not_on_speed(self):
+        r = self.ready("done", view="plot")
+        n = len(self.calls_with("--digest"))
+        e = len(self.calls_with("--preview", "digest.svg"))
+        r.set_settings({"speed_pendown": 40})
+        wait_for(r, lambda s: not s["background"])
+        self.assertEqual(len(self.calls_with("--digest")), n)
+        self.assertEqual(len(self.calls_with("--preview", "digest.svg")), e + 1)
+        r.set_settings({"model": 2})
+        wait_for(r, lambda s: not s["background"])
+        self.assertEqual(len(self.calls_with("--digest")), n + 1)
+
+    def test_plot_falls_back_without_plob(self):
+        os.environ["FAKE_DIGEST"] = "fail"
+        r = self.ready("done", view="plot")
+        self.assertAlmostEqual(r.state()["estimate_s"], 7.234)
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "done")
+        self.assertTrue(self.plot_calls()[-1][0].endswith("current.svg"))
+
     def test_initial_empty(self):
         self.assertEqual(self.runner().state()["state"], "empty")
 
@@ -359,7 +390,7 @@ class RunnerTest(unittest.TestCase):
         wait_for(r, lambda s: s["state"] == "done")
         r.plot()
         st = wait_for(r, lambda s: s["state"] == "done" and s["mode"] == "plot")
-        self.assertTrue(self.plot_calls()[-1][0].endswith("current.svg"))
+        self.assertTrue(self.plot_calls()[-1][0].endswith("digest.svg"))
 
     def test_nothing_to_cut(self):
         os.environ["FAKE_DIGEST"] = "empty"

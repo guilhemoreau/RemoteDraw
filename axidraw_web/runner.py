@@ -20,6 +20,12 @@ from .parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_si
 PERSISTED = ("state", "mode", "filename", "width_mm", "height_mm", "estimate_s", "elapsed_base", "progress",
              "message", "cut_ready", "cut_estimate_s", "cut_stats", "cut_message", "view")
 VIEWS = ("plot", "cut")
+PLOB_KEYS = {"model", "auto_rotate", "reordering"}  # settings baked into digest.svg
+LEVELS = (None, "cut", "plot", "full")  # how much background work a change needs, smallest first
+
+
+def _max_level(a, b):
+    return a if LEVELS.index(a) >= LEVELS.index(b) else b
 MANUAL = {
     "pen_up": ("raise_pen", "Raising pen"),
     "pen_down": ("lower_pen", "Lowering pen"),
@@ -64,7 +70,7 @@ class Runner:
         self.bg_steps = []
         self.bg_current = None
         self.bg_gen = 0
-        self.stale = None  # None | "cut" | "full": settings changed while a job ran
+        self.stale = None  # None | "cut" | "plot" | "full": settings changed while a job ran
         self.settings = settings_mod.load(self.dir / "settings.json")
         self.st = {k: None for k in PERSISTED}
         self.st.update(state="empty", mode="plot", elapsed_base=0, message="", cut_ready=False, cut_message="",
@@ -84,8 +90,16 @@ class Runner:
     cut_svg = property(lambda self: self.dir / "cut.svg")
     cut_preview = property(lambda self: self.dir / "cut-preview.svg")
 
+    def job_file_for(self, mode):
+        if mode == "cut":
+            return self.cut_svg
+        return self.digest_svg if self.digest_svg.exists() else self.current
+
     def job_file(self):
-        return self.cut_svg if self.st["mode"] == "cut" else self.current
+        if self.st["mode"] == "cut":
+            return self.cut_svg
+        # the prepared Plob plots without re-reading the SVG; fall back when it is missing
+        return self.digest_svg if self.digest_svg.exists() else self.current
 
     # ---- state -------------------------------------------------------
     def recover(self):
@@ -100,8 +114,9 @@ class Runner:
             self._save()
             if self.st["view"] not in VIEWS:
                 self.st["view"] = "plot"
-            if self.st["state"] in IDLE and (self._wants_cut() or self.st["estimate_s"] is None):
-                self._prepare(full=True)
+            if self.st["state"] in IDLE and (self._wants_cut() or self.st["estimate_s"] is None
+                                             or not self.digest_svg.exists()):
+                self._prepare("full")
 
     def _save(self):
         settings_mod.write_json_atomic(self.dir / "state.json", {k: self.st[k] for k in PERSISTED})
@@ -162,11 +177,15 @@ class Runner:
             self.settings = merged
             settings_mod.save(self.dir / "settings.json", merged)
             if changed:
-                need = "cut" if changed <= set(settings_mod.CUT_ONLY) else "full"
-                if self.st["state"] in IDLE and self.kind in (None, "background"):
-                    self._prepare(full=need == "full")
+                if changed <= set(settings_mod.CUT_ONLY):
+                    need = "cut"
                 else:
-                    self.stale = "full" if "full" in (need, self.stale) else need
+                    need = "full" if changed & PLOB_KEYS else "plot"
+                if self.st["state"] in IDLE and self.kind in (None, "background"):
+                    self._prepare(_max_level(need, self.stale))
+                    self.stale = None
+                else:
+                    self.stale = _max_level(need, self.stale)
             return dict(merged)
 
     # ---- command log -------------------------------------------------
@@ -244,10 +263,16 @@ class Runner:
         threading.Thread(target=work, daemon=True).start()
 
     def _after_task(self):
-        if self.st["state"] in IDLE and (self.stale or self._wants_cut() or self.st["estimate_s"] is None):
-            full = self.stale == "full" or self.st["estimate_s"] is None or not self.digest_svg.exists()
+        if self.st["state"] not in IDLE:
+            return
+        level = self.stale
+        if self.st["estimate_s"] is None or not self.digest_svg.exists():
+            level = _max_level(level, "plot")
+        if self._wants_cut():
+            level = _max_level(level, "cut")
+        if level:
             self.stale = None
-            self._prepare(full=full)
+            self._prepare(level)
 
     def _read(self, proc, on_exit):
         chunks = []
@@ -280,22 +305,30 @@ class Runner:
                 self._after_task()
 
     # ---- background preparation ----------------------------------------
-    def _prepare(self, full: bool):
-        """(Re)compute estimates and the cut path. full=False: only cut settings changed."""
+    def _prepare(self, level):
+        """Background work after a change. level: "full" (file or Plob settings changed: new digest),
+        "plot" (motion settings: new estimates), "cut" (cut settings: new cut path)."""
         self._stop_background()
+        cut_view = self.st["view"] == "cut"
         steps = []
-        if full:
-            steps.append(self._bg_estimate_plot)
-        if self.st["view"] == "cut":
-            if full or not self.digest_svg.exists():
+        if level == "full":
+            self.digest_svg.unlink(missing_ok=True)
+        if level in ("full", "plot"):
+            if not self.digest_svg.exists():
                 steps.append(self._bg_digest)
-            steps += [self._bg_build_cut, self._bg_estimate_cut]
-        elif full:
-            self.digest_svg.unlink(missing_ok=True)  # stale; rebuilt when needed
-        self.st["cut_ready"] = False
-        self.st["cut_estimate_s"] = None
-        if full:
+            steps.append(self._bg_estimate_plot)
             self.st["estimate_s"] = None
+        rebuild_cut = level in ("full", "cut") or not self.st["cut_ready"]
+        if rebuild_cut:
+            self.st["cut_ready"] = False
+            self.st["cut_stats"] = None
+        self.st["cut_estimate_s"] = None
+        if cut_view:
+            if self._bg_digest not in steps and not self.digest_svg.exists():
+                steps.append(self._bg_digest)
+            if rebuild_cut:
+                steps.append(self._bg_build_cut)
+            steps.append(self._bg_estimate_cut)
         self.bg_steps = steps
         self._next_background()
 
@@ -308,7 +341,7 @@ class Runner:
     def _bg_estimate_plot(self):
         def done(code, out):
             self.st["estimate_s"] = parse_estimate(out) if code == 0 else None
-        args = [str(self.current), "--preview", "--report_time", "-o", os.devnull]
+        args = [str(self.job_file_for("plot")), "--preview", "--report_time", "-o", os.devnull]
         self._spawn("background", "Estimating", args + settings_mod.to_args(self.settings), done)
 
     def _bg_digest(self):
@@ -316,13 +349,17 @@ class Runner:
 
         def done(code, out):
             if code != 0 or not self.digest_svg.exists():
-                self.bg_steps = []
+                self.digest_svg.unlink(missing_ok=True)
+                # the plot still works from the SVG; only the cut path needs the digest
+                self.bg_steps = [f for f in self.bg_steps if f not in (self._bg_build_cut, self._bg_estimate_cut)]
                 self.st["cut_message"] = classify_exit(1, out)[1]
-        # Model sets the travel limits the digest is clipped to; rotation must match the plot.
-        args = [str(self.current), "--digest", "2", "-o", str(self.digest_svg), "--model", str(self.settings["model"])]
-        if not self.settings["auto_rotate"]:
+        # The Plob: model sets the travel limits it is clipped to, rotation and path order are baked in.
+        s = self.settings
+        args = [str(self.current), "--digest", "2", "-o", str(self.digest_svg), "--model", str(s["model"]),
+                "--reordering", str(s["reordering"])]
+        if not s["auto_rotate"]:
             args.append("--no_rotate")
-        self._spawn("background", "Preparing cut", args, done)
+        self._spawn("background", "Preparing file", args, done)
 
     def _bg_build_cut(self):
         """knife_job child process: killable like any other background step."""
@@ -372,7 +409,7 @@ class Runner:
             self.st.update(state="ready", mode="plot", filename=clean_filename(filename), width_mm=size[0],
                            height_mm=size[1], elapsed_base=0, progress=None, message="",
                            cut_stats=None, cut_message="")
-            self._prepare(full=True)
+            self._prepare("full")
             self._save()
 
     def _start_job(self, args):
