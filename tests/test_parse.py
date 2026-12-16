@@ -1,6 +1,6 @@
 import unittest
 
-from axidraw_web.parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm
+from axidraw_web.parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm, with_size
 
 NS = 'xmlns="http://www.w3.org/2000/svg"'
 
@@ -23,6 +23,28 @@ class TestSvg(unittest.TestCase):
         self.assertAlmostEqual(h, 50.8)
         self.assertIsNone(svg_size_mm(b"\x00garbage"))
 
+    def test_illustrator_viewbox_is_points(self):
+        # Illustrator exports a viewBox in points (72 per inch) and no width/height
+        ai = (f'<?xml version="1.0"?><svg id="S" data-name="S" {NS} viewBox="0 0 841.89 1190.55"><path d="M0 0"/></svg>').encode()
+        w, h = svg_size_mm(ai)
+        self.assertAlmostEqual(w, 297, places=1)
+        self.assertAlmostEqual(h, 420, places=1)
+
+    def test_with_size_adds_mm_dimensions(self):
+        ai = (f'<svg id="S" data-name="S" {NS} viewBox="0 0 841.89 1190.55"><path d="M0 0"/></svg>').encode()
+        out = with_size(ai)
+        self.assertIn(b'width="297.000mm"', out)
+        self.assertIn(b'height="420.000mm"', out)
+        for a, b in zip(svg_size_mm(out), svg_size_mm(ai)):
+            self.assertAlmostEqual(a, b, places=2)
+        self.assertIn(b'<path d="M0 0"/>', out)
+        # px viewBox (Inkscape and others): 96 per inch
+        self.assertIn(b'width="25.400mm"', with_size(svg('viewBox="0 0 96 96"')))
+        # untouched when the size is already set, or when there is nothing to size from
+        sized = svg('width="100mm" height="50mm" viewBox="0 0 100 50"')
+        self.assertEqual(with_size(sized), sized)
+        self.assertEqual(with_size(svg('')), svg(''))
+
     def test_is_svg(self):
         self.assertTrue(is_svg(svg('width="1mm" height="1mm"')))
         self.assertTrue(is_svg(b'<?xml version="1.0"?><svg/>'))
@@ -31,6 +53,12 @@ class TestSvg(unittest.TestCase):
 
 
 class TestOutput(unittest.TestCase):
+    def test_invalid_dimensions_is_error_despite_exit_zero(self):
+        out = "This document does not have valid dimensions.\nThe page size should be in either millimeters (mm) or inches (in).\n"
+        state, msg = classify_exit(0, out)
+        self.assertEqual(state, "error")
+        self.assertEqual(msg, "This file has no page size. Set its width and height in mm.")
+
     def test_parse_estimate(self):
         self.assertAlmostEqual(parse_estimate("Estimated print time: 7.234 Seconds\nLength"), 7.234)
         self.assertEqual(parse_estimate("Estimated print time: 0:42:13 (Hours, minutes, seconds)"), 2533)

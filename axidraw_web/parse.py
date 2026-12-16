@@ -27,6 +27,24 @@ def _length_mm(value):
     return float(m.group(1)) * _UNITS_MM[m.group(2).lower()]
 
 
+def _viewbox_unit_mm(data: bytes) -> float:
+    """mm per viewBox unit when no width/height is given.
+    Illustrator writes points (72/in); the SVG default, used by Inkscape and others, is px (96/in)."""
+    if b"data-name=" in data or b"Adobe Illustrator" in data:
+        return 25.4 / 72
+    return 25.4 / 96
+
+
+def _viewbox(root):
+    parts = (root.get("viewBox") or "").replace(",", " ").split()
+    if len(parts) != 4:
+        return None
+    try:
+        return float(parts[2]), float(parts[3])
+    except ValueError:
+        return None
+
+
 def svg_size_mm(data: bytes):
     root = _root(data)
     if root is None:
@@ -34,14 +52,31 @@ def svg_size_mm(data: bytes):
     w, h = _length_mm(root.get("width")), _length_mm(root.get("height"))
     if w and h:
         return (w, h)
-    parts = (root.get("viewBox") or "").replace(",", " ").split()
-    if len(parts) == 4:
-        try:
-            vw, vh = float(parts[2]), float(parts[3])
-        except ValueError:
-            return None
-        return (vw * 25.4 / 96, vh * 25.4 / 96)
-    return None
+    vb = _viewbox(root)
+    if not vb:
+        return None
+    unit = _viewbox_unit_mm(data)
+    return (vb[0] * unit, vb[1] * unit)
+
+
+_SVG_TAG = re.compile(rb"<svg\b[^>]*>", re.S)
+_SIZE_ATTR = re.compile(rb'\s(?:width|height)\s*=\s*("[^"]*"|\'[^\']*\')')
+
+
+def with_size(data: bytes) -> bytes:
+    """Give a file without a usable width/height explicit mm dimensions from its viewBox.
+    The AxiDraw software refuses files without a page size."""
+    root = _root(data)
+    if root is None or (_length_mm(root.get("width")) and _length_mm(root.get("height"))):
+        return data
+    size = svg_size_mm(data)
+    m = _SVG_TAG.search(data)
+    if not size or not m:
+        return data
+    tag = _SIZE_ATTR.sub(b"", m.group(0))
+    end = len(tag) - (2 if tag.endswith(b"/>") else 1)
+    tag = tag[:end] + f' width="{size[0]:.3f}mm" height="{size[1]:.3f}mm"'.encode() + tag[end:]
+    return data[:m.start()] + tag + data[m.end():]
 
 
 def parse_estimate(output: str):
@@ -64,7 +99,14 @@ def parse_progress(chunk: str):
     return int(found[-1]) if found else None
 
 
+# axicli prints these and still exits 0
+_REFUSED = {"does not have valid dimensions": "This file has no page size. Set its width and height in mm."}
+
+
 def classify_exit(code: int, output: str):
+    for needle, message in _REFUSED.items():
+        if needle in output:
+            return ("error", message)
     if code == 0:
         return ("done", "")
     if "USB connection to AxiDraw lost" in output:

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import knife
 from . import settings as settings_mod
-from .parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm
+from .parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm, with_size
 
 PERSISTED = ("state", "mode", "filename", "width_mm", "height_mm", "estimate_s", "elapsed_base", "progress",
              "message", "cut_ready", "cut_estimate_s", "cut_stats", "cut_message")
@@ -285,6 +285,7 @@ class Runner:
             if not is_svg(data):
                 raise Busy("This file is not an SVG.")
             self._stop_background()
+            data = with_size(data)
             tmp = self.dir / "current.svg.tmp"
             tmp.write_bytes(data)
             os.replace(tmp, self.current)
