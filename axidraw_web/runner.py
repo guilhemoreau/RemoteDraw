@@ -39,6 +39,9 @@ def clean_filename(name: str) -> str:
     return base[:120] or "drawing.svg"
 
 
+LOG_MAX, LOG_KEEP = 400_000, 200_000
+
+
 class Runner:
     def __init__(self, data_dir: Path, axicli: list, machine=None,
                  power_cmd=("sudo", "-n", "systemctl", "poweroff"), power_delay=1.0):
@@ -48,6 +51,7 @@ class Runner:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.axicli = list(axicli)
         self.lock = threading.RLock()
+        self.log_lock = threading.Lock()
         self.proc = None
         self.kind = None
         self.reader = None
@@ -125,6 +129,23 @@ class Runner:
                     self.stale = "full" if "full" in (need, self.stale) else need
             return dict(merged)
 
+    # ---- command log -------------------------------------------------
+    def _log(self, text: str) -> None:
+        """Append to <data>/commands.log (trimmed) and echo the first line to the journal."""
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        entry = f"[{stamp}] {text.rstrip()}\n"
+        print(entry.splitlines()[0], flush=True)
+        path = self.dir / "commands.log"
+        with self.log_lock:
+            try:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(entry)
+                if path.stat().st_size > LOG_MAX:
+                    data = path.read_bytes()[-LOG_KEEP:]
+                    path.write_bytes(data[data.find(b"\n") + 1:])
+            except OSError:
+                pass
+
     # ---- child processes ---------------------------------------------
     def _require_idle(self, keep_background=False):
         if self.kind == "plot":
@@ -144,6 +165,7 @@ class Runner:
                 proc.kill()
 
     def _spawn(self, kind, label, args, on_exit):
+        self._log(f"{kind} {label}: $ " + " ".join(self.axicli + args))
         proc = subprocess.Popen(
             self.axicli + args, cwd=self.dir, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -160,8 +182,11 @@ class Runner:
         token = object()
         self.proc, self.kind, self.label = token, "task", label
 
+        self._log(f"task {label}: in-process {options}")
+
         def work():
             code, message = self.machine.run(options, svg)
+            self._log(f"task {label}: exit={code} {message}")
             with self.lock:
                 if self.proc is not token:
                     return
@@ -191,12 +216,16 @@ class Runner:
                     if self.proc is proc and self.kind == "plot":
                         self.st["progress"] = pct
         code = proc.wait()
+        output = "".join(chunks)
+        # keep progress bars short in the log: last frame of each carriage-return run
+        lines = [l.split("\r")[-1] for l in output.splitlines() if l.strip()]
+        self._log(f"exit={code}\n" + "\n".join("  " + l for l in lines[-40:]))
         with self.lock:
             if self.proc is not proc:
                 return  # killed background work
             kind = self.kind
             self.proc, self.kind, self.label = None, None, ""
-            on_exit(code, "".join(chunks))
+            on_exit(code, output)
             self._save()
             if kind == "background":
                 self._next_background()

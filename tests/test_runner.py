@@ -81,6 +81,18 @@ class RunnerTest(unittest.TestCase):
         wait_for(r, lambda s: s["state"] == "paused")
         return r
 
+    def test_commands_are_logged(self):
+        r = self.ready("done")
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "done" and not s["background"] and not s["busy"])
+        r.manual("pen_up")
+        wait_for(r, lambda s: not s["busy"])
+        log = (self.dir / "commands.log").read_text()
+        self.assertIn("--progress", log)
+        self.assertIn("100%", log)
+        self.assertIn("raise_pen", log)
+        self.assertIn("exit=0", log)
+
     def test_initial_empty(self):
         self.assertEqual(self.runner().state()["state"], "empty")
 
