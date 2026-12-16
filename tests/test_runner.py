@@ -234,6 +234,12 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(Busy):
             r.cancel()
 
+    def test_progress_unknown_until_axicli_reports(self):
+        r = self.ready("slowstart")
+        r.plot()
+        st = wait_for(r, lambda s: s["state"] == "plotting")
+        self.assertIsNone(st["progress"])
+
     def test_initial_empty(self):
         self.assertEqual(self.runner().state()["state"], "empty")
 

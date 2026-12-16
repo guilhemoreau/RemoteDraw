@@ -255,7 +255,7 @@ function setMsg(t){localMsg=t;$("msg").textContent=t||S.message||""}
 
 function render(){
  const st=S.state,lock=pending||S.busy,cut=tabName==="cut";
- const running=st==="plotting"?(S.mode==="cut"?"Cutting":"Plotting"):null;
+ const running=st==="plotting"?(S.progress==null?"Preparing file…":S.mode==="cut"?"Cutting":"Plotting"):null;
  $("status").textContent=S.busy?S.busy_label+"…":(running||WORDS[st]||st);
  const has=st!=="empty";
  // preview: original drawing on Plot, knife path on Cut

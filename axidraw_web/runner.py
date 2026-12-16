@@ -418,7 +418,7 @@ class Runner:
         self.started_at = time.time()
         self.pause_requested = False
         self.cancel_requested = False
-        self.st.update(state="plotting", message="")
+        self.st.update(state="plotting", message="", progress=None)  # unknown until axicli reports
         tail = settings_mod.to_args(self.settings, self.st["mode"]) + ["--progress", "-o", str(self.resume_tmp)]
         self._spawn("plot", "", args + tail, self._job_exit)
         self._save()
@@ -456,7 +456,7 @@ class Runner:
         if mode == "cut" and not (self.st["cut_ready"] and self.cut_svg.exists()):
             raise Busy(self.st["cut_message"] or "The cut path is still being prepared.")
         self._require_idle()
-        self.st.update(mode=mode, elapsed_base=0, progress=0)
+        self.st.update(mode=mode, elapsed_base=0)
         self._start_job([str(self.job_file())])
 
     def plot(self) -> None:
