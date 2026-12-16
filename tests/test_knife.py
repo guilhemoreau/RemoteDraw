@@ -164,3 +164,78 @@ class TestBuild(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def brute_classify(polys, cut_type):
+    """Reference: every closed polygon tested against every probe."""
+    closed = [p for p in polys if knife.is_closed(p)]
+    out = []
+    for pts in polys:
+        depth = sum(1 for o in closed if o is not pts and knife._inside(pts[0], o[:-1]))
+        out.append(depth)
+    return out
+
+
+def many_shapes():
+    """5 000 1 mm squares in 50 frames, each frame holding 100 squares; frames inside one sheet border."""
+    polys = [square(0, 0, 600)]
+    for f in range(50):
+        fx, fy = (f % 10) * 60 + 5, (f // 10) * 60 + 5
+        polys.append(square(fx, fy, 50))
+        for k in range(100):
+            polys.append(square(fx + 2 + (k % 10) * 4.5, fy + 2 + (k // 10) * 4.5, 1))
+    return polys
+
+
+class TestSpeed(unittest.TestCase):
+    def test_classify_matches_brute_force(self):
+        polys = many_shapes()[:260]  # border, frames and squares, mixed depths
+        self.assertEqual([i.depth for i in knife.classify(polys, "auto")], brute_classify(polys, "auto"))
+
+    def test_classify_and_order_many_shapes_is_fast(self):
+        import time
+        polys = many_shapes()
+        t = time.time()
+        items = knife.order(knife.classify(polys, "auto"))
+        self.assertLess(time.time() - t, 1.5)
+        self.assertEqual(len(items), len(polys))
+        depths = sorted({i.depth for i in items})
+        self.assertEqual(depths, [0, 1, 2])
+        # deepest first, and every item once
+        self.assertEqual([i.depth for i in items], sorted((i.depth for i in items), reverse=True))
+
+    def test_order_nearest_neighbour_unchanged(self):
+        pts = [square(x, y, 1) for x, y in ((50, 0), (10, 0), (30, 0), (20, 0), (40, 0))]
+        items = knife.order(knife.classify(pts, "auto"))
+        self.assertEqual([i.points[0][0] for i in items], [10, 20, 30, 40, 50])
+
+
+class TestKnifeJob(unittest.TestCase):
+    def test_cli_writes_files_and_stats(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            s = Path(d) / "s.json"
+            s.write_text(json.dumps({"cut_type": "auto", "cut_passes": 1, "blade_offset": 0.25, "cut_overlap": 2}))
+            r = subprocess.run([sys.executable, "-m", "axidraw_web.knife_job", str(FIX / "digest.svg"), str(s), d],
+                               capture_output=True, text=True, cwd=Path(__file__).parents[1])
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1]), {"stats": {"shapes": 1, "holes": 1, "lines": 1}})
+            self.assertTrue((Path(d) / "cut.svg").exists())
+            self.assertIn(b'class="knife"', (Path(d) / "cut-preview.svg").read_bytes())
+
+    def test_cli_nothing_to_cut(self):
+        import subprocess
+        import sys
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            empty = Path(d) / "e.svg"
+            empty.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="1in" height="1in" viewBox="0 0 1 1"></svg>')
+            s = Path(d) / "s.json"
+            s.write_text('{"cut_type": "auto", "cut_passes": 1, "blade_offset": 0.25, "cut_overlap": 2}')
+            r = subprocess.run([sys.executable, "-m", "axidraw_web.knife_job", str(empty), str(s), d],
+                               capture_output=True, text=True, cwd=Path(__file__).parents[1])
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("Nothing to cut in this file.", r.stderr)

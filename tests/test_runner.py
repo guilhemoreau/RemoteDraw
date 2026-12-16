@@ -132,6 +132,27 @@ class RunnerTest(unittest.TestCase):
         r.shutdown(5)
         self.assertEqual(self.runner().state()["view"], "cut")
 
+    def test_cut_build_is_killed_by_plot(self):
+        os.environ["KNIFE_JOB_SLEEP"] = "3"
+        try:
+            r = self.runner()
+            r.set_view("cut")
+            r.upload("drawing.svg", SVG)
+            wait_for(r, lambda s: s["busy_label"] == "Preparing cut" and r.kind == "background"
+                     and "knife_job" in " ".join(getattr(r.proc, "args", [])), timeout=10)
+            job = r.proc
+            r.plot()
+            self.assertIsNotNone(job.wait(2))  # killed, not left running beside the plot
+            wait_for(r, lambda s: s["state"] == "done")
+        finally:
+            os.environ.pop("KNIFE_JOB_SLEEP", None)
+
+    def test_background_runs_niced(self):
+        r = self.ready("done", view="cut")
+        log = (self.dir / "commands.log").read_text()
+        self.assertIn("nice -n 10", log)
+        self.assertIn("axidraw_web.knife_job", log)
+
     def test_initial_empty(self):
         self.assertEqual(self.runner().state()["state"], "empty")
 

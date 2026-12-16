@@ -121,13 +121,36 @@ def _dedupe(pts):
 
 
 # ---- pipeline ------------------------------------------------------------
+GRID = 10.0  # mm; cell size of the spatial indexes below
+
+
+def _cell(x, y):
+    return (int(x // GRID), int(y // GRID))
+
+
 def classify(polys, cut_type):
-    closed = [p for p in polys if is_closed(p)]
+    """Nesting depth of each polyline = how many closed outlines contain its first point.
+    Closed outlines are indexed by the grid cells their bounding box covers."""
+    index, boxes = {}, {}
+    for i, p in enumerate(polys):
+        if not is_closed(p):
+            continue
+        xs, ys = [q[0] for q in p], [q[1] for q in p]
+        box = (min(xs), min(ys), max(xs), max(ys))
+        boxes[i] = box
+        (cx0, cy0), (cx1, cy1) = _cell(box[0], box[1]), _cell(box[2], box[3])
+        for cx in range(cx0, cx1 + 1):
+            for cy in range(cy0, cy1 + 1):
+                index.setdefault((cx, cy), []).append(i)
     items = []
-    for pts in polys:
-        c = is_closed(pts)
-        probe = pts[0]
-        depth = sum(1 for other in closed if other is not pts and _inside(probe, other[:-1]))
+    for i, pts in enumerate(polys):
+        c = i in boxes
+        x, y = pts[0]
+        depth = 0
+        for j in index.get(_cell(x, y), ()):
+            b = boxes[j]
+            if j != i and b[0] <= x <= b[2] and b[1] <= y <= b[3] and _inside((x, y), polys[j][:-1]):
+                depth += 1
         if not c:
             kind = "line"
         elif cut_type == "shapes":
@@ -140,14 +163,40 @@ def classify(polys, cut_type):
     return items
 
 
+def _nearest(grid, pos):
+    """Pop the item in `grid` (cell -> list of items) whose start is nearest to pos; rings of cells outward."""
+    cx, cy = _cell(*pos)
+    best, best_d, r = None, math.inf, 0
+    while True:
+        for dx in range(-r, r + 1):
+            for dy in (range(-r, r + 1) if abs(dx) == r else (-r, r)):
+                for it in grid.get((cx + dx, cy + dy), ()):
+                    d = math.dist(pos, it.points[0])
+                    if d < best_d:
+                        best, best_d = it, d
+        # cells beyond ring r are at least r*GRID away
+        if best is not None and best_d <= r * GRID:
+            break
+        r += 1
+        if r > 100000:
+            break
+    cell = grid[_cell(*best.points[0])]
+    cell.remove(best)
+    if not cell:
+        del grid[_cell(*best.points[0])]
+    return best
+
+
 def order(items):
     """Deepest first (inner cuts before the outline around them); nearest neighbour within a depth."""
     out, pos = [], (0.0, 0.0)
     for depth in sorted({i.depth for i in items}, reverse=True):
-        left = [i for i in items if i.depth == depth]
-        while left:
-            nxt = min(left, key=lambda i: math.dist(pos, i.points[0]))
-            left.remove(nxt)
+        grid = {}
+        for it in items:
+            if it.depth == depth:
+                grid.setdefault(_cell(*it.points[0]), []).append(it)
+        while grid:
+            nxt = _nearest(grid, pos)
             out.append(nxt)
             pos = nxt.points[-1]
     return out

@@ -9,11 +9,11 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
-from . import knife
 from . import settings as settings_mod
 from .parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm, with_size
 
@@ -41,6 +41,8 @@ def clean_filename(name: str) -> str:
 
 
 LOG_MAX, LOG_KEEP = 400_000, 200_000
+NICE = ["nice", "-n", "10"]  # background work must not slow a plot or the page
+PKG_ROOT = str(Path(__file__).resolve().parents[1])
 
 
 class Runner:
@@ -203,10 +205,16 @@ class Runner:
             if proc and proc.poll() is None:
                 proc.kill()
 
-    def _spawn(self, kind, label, args, on_exit):
-        self._log(f"{kind} {label}: $ " + " ".join(self.axicli + args))
+    def _spawn(self, kind, label, args, on_exit, argv=None):
+        """Child process: axicli + args, or an explicit argv. Background children run niced."""
+        argv = list(argv) if argv is not None else self.axicli + args
+        env = None
+        if kind == "background":
+            argv = NICE + argv
+            env = {**os.environ, "PYTHONPATH": PKG_ROOT + os.pathsep + os.environ.get("PYTHONPATH", "")}
+        self._log(f"{kind} {label}: $ " + " ".join(argv))
         proc = subprocess.Popen(
-            self.axicli + args, cwd=self.dir, stdin=subprocess.DEVNULL,
+            argv, cwd=self.dir, stdin=subprocess.DEVNULL, env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
         self.proc, self.kind, self.label = proc, kind, label
@@ -317,31 +325,27 @@ class Runner:
         self._spawn("background", "Preparing cut", args, done)
 
     def _bg_build_cut(self):
-        gen, s = self.bg_gen, dict(self.settings)
-        self.kind, self.label = "background", "Preparing cut"
+        """knife_job child process: killable like any other background step."""
+        settings_file = self.dir / "cut-settings.json"
+        settings_mod.write_json_atomic(settings_file, {k: self.settings[k] for k in settings_mod.CUT_ONLY})
 
-        def work():
-            try:
-                data, stats, preview = knife.build(self.digest_svg.read_bytes(), s)
-                error = ""
-            except (OSError, ValueError) as e:
-                data, stats, preview, error = None, None, None, str(e)
-            with self.lock:
-                if gen != self.bg_gen:
-                    return
-                self.kind, self.label = None, ""
-                if data is None:
-                    self.bg_steps = []
-                    self.st.update(cut_ready=False, cut_stats=None, cut_message=error)
-                else:
-                    for target, content in ((self.cut_preview, preview), (self.cut_svg, data)):
-                        tmp = target.with_name(target.name + ".tmp")
-                        tmp.write_bytes(content)
-                        os.replace(tmp, target)
-                    self.st.update(cut_ready=True, cut_stats=stats, cut_message="")
-                self._save()
-                self._next_background()
-        threading.Thread(target=work, daemon=True).start()
+        def done(code, out):
+            lines = [l for l in out.strip().splitlines() if l.strip()]
+            stats = None
+            if code == 0 and lines:
+                try:
+                    stats = json.loads(lines[-1])["stats"]
+                except (ValueError, KeyError, TypeError):
+                    stats = None
+            if stats is None:
+                self.bg_steps = []
+                message = lines[-1] if code != 0 and lines else "Unable to prepare the cut path."
+                self.st.update(cut_ready=False, cut_stats=None, cut_message=message)
+            else:
+                self.st.update(cut_ready=True, cut_stats=stats, cut_message="")
+
+        argv = [sys.executable, "-m", "axidraw_web.knife_job", str(self.digest_svg), str(settings_file), str(self.dir)]
+        self._spawn("background", "Preparing cut", [], done, argv=argv)
 
     def _bg_estimate_cut(self):
         def done(code, out):
