@@ -490,9 +490,9 @@ class Runner:
         with self.lock:
             proc, kind, reader = self.proc, self.kind, self.reader
             if kind == "background" or self.bg_steps:
-                self._stop_background()
-                return
-            if kind == "plot" and proc and proc.poll() is None:
+                self._stop_background()  # killed; still wait for its reader so nothing writes afterwards
+                timeout = min(timeout, 5)
+            elif kind == "plot" and proc and proc.poll() is None:
                 self.pause_requested = True
                 proc.send_signal(signal.SIGINT)
         if reader and isinstance(proc, subprocess.Popen):
