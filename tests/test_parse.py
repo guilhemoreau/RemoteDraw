@@ -1,6 +1,6 @@
 import unittest
 
-from axidraw_web.parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm, with_size
+from axidraw_web.parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm, with_size, resume_moved
 
 NS = 'xmlns="http://www.w3.org/2000/svg"'
 
@@ -50,6 +50,19 @@ class TestSvg(unittest.TestCase):
         self.assertTrue(is_svg(b'<?xml version="1.0"?><svg/>'))
         for bad in (b"", b"hello", b"<html/>"):
             self.assertFalse(is_svg(bad), bad)
+
+
+class TestResume(unittest.TestCase):
+    def test_resume_moved(self):
+        def doc(x, y, d):
+            return f'<svg {NS}><plotdata last_x="{x}" last_y="{y}" pause_dist="{d}"/></svg>'.encode()
+        self.assertTrue(resume_moved(doc("12.5", "3.0", "1000")))
+        self.assertTrue(resume_moved(doc("0", "40", "0")))
+        self.assertFalse(resume_moved(doc("0", "0", "0")))
+        self.assertFalse(resume_moved(doc("0.0", "0.000", "-1")))
+        self.assertFalse(resume_moved(f"<svg {NS}></svg>".encode()))
+        self.assertFalse(resume_moved(b"garbage"))
+        self.assertFalse(resume_moved(doc("x", "y", "z")))
 
 
 class TestOutput(unittest.TestCase):

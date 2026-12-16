@@ -184,6 +184,56 @@ class RunnerTest(unittest.TestCase):
         wait_for(r, lambda s: s["state"] == "done")
         self.assertTrue(self.plot_calls()[-1][0].endswith("current.svg"))
 
+    def plotting(self):
+        r = self.ready("slow")
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "plotting")
+        time.sleep(0.2)
+        return r
+
+    def test_cancel_while_plotting_returns_home_once(self):
+        r = self.plotting()
+        r.cancel()
+        st = wait_for(r, lambda s: s["state"] == "ready" and not s["busy"])
+        self.assertEqual(len(self.calls_with("res_home")), 1)
+        self.assertFalse((self.dir / "resume.svg").exists())
+        self.assertIsNone(st["progress"])
+
+    def test_cancel_before_motion_sends_nothing(self):
+        os.environ["FAKE_POS"] = "0,0,0"
+        try:
+            r = self.plotting()
+            r.cancel()
+            wait_for(r, lambda s: s["state"] == "ready" and not s["busy"])
+            self.assertEqual(self.calls_with("res_home"), [])
+        finally:
+            os.environ.pop("FAKE_POS", None)
+
+    def test_cancel_during_startup_sends_nothing(self):
+        r = self.ready("slowstart")
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "plotting")
+        r.cancel()
+        st = wait_for(r, lambda s: s["state"] == "ready" and not s["busy"])
+        self.assertEqual(self.calls_with("res_home"), [])
+        self.assertEqual(st["message"], "")
+
+    def test_cancel_paused_at_origin_skips_home(self):
+        os.environ["FAKE_POS"] = "0,0,0"
+        try:
+            r = self.paused()
+            r.cancel()
+            wait_for(r, lambda s: s["state"] == "ready" and not s["busy"])
+            self.assertEqual(self.calls_with("res_home"), [])
+            self.assertFalse((self.dir / "resume.svg").exists())
+        finally:
+            os.environ.pop("FAKE_POS", None)
+
+    def test_cancel_when_idle_is_refused(self):
+        r = self.ready("done")
+        with self.assertRaises(Busy):
+            r.cancel()
+
     def test_initial_empty(self):
         self.assertEqual(self.runner().state()["state"], "empty")
 

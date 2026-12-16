@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from . import settings as settings_mod
-from .parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm, with_size
+from .parse import classify_exit, is_svg, parse_estimate, parse_progress, resume_moved, svg_size_mm, with_size
 
 PERSISTED = ("state", "mode", "filename", "width_mm", "height_mm", "estimate_s", "elapsed_base", "progress",
              "message", "cut_ready", "cut_estimate_s", "cut_stats", "cut_message", "view")
@@ -67,6 +67,7 @@ class Runner:
         self.label = ""
         self.started_at = None
         self.pause_requested = False
+        self.cancel_requested = False
         self.bg_steps = []
         self.bg_current = None
         self.bg_gen = 0
@@ -416,6 +417,7 @@ class Runner:
         self.resume_tmp.unlink(missing_ok=True)
         self.started_at = time.time()
         self.pause_requested = False
+        self.cancel_requested = False
         self.st.update(state="plotting", message="")
         tail = settings_mod.to_args(self.settings, self.st["mode"]) + ["--progress", "-o", str(self.resume_tmp)]
         self._spawn("plot", "", args + tail, self._job_exit)
@@ -435,6 +437,13 @@ class Runner:
             self.st["progress"] = 100
             self.resume_svg.unlink(missing_ok=True)
         self.st.update(state=state, message=message)
+        if self.cancel_requested and state != "done":
+            self.cancel_requested = False
+            if self.resume_svg.exists():
+                self.st.update(state="paused", message="")
+                self._cancel_paused()
+            else:
+                self._clear_job()
 
     def _new_job(self, mode):
         state = self.st["state"]
@@ -473,24 +482,45 @@ class Runner:
             self.proc.send_signal(signal.SIGINT)
 
     def cancel(self) -> None:
+        """Stop the job. While plotting: pause first. The carriage is sent home only when the
+        position axicli saved shows it left Home; otherwise nothing is sent."""
         with self.lock:
-            if self.st["state"] != "paused":
-                raise Busy("There is no paused job.")
-            self._require_idle()
-
-            def done(code, out):
-                if code == 0 or not self.resume_svg.exists():
-                    self.resume_svg.unlink(missing_ok=True)
-                    self.st.update(state="ready", progress=None, elapsed_base=0, message="")
-                else:
-                    self.st["message"] = classify_exit(code, out)[1]
-
-            if self._machine_ready():
-                options = {**settings_mod.to_options(self.settings, self.st["mode"]), "mode": "res_home"}
-                self._run_in_process("Returning home", options, self.resume_svg, done)
+            if self.st["state"] == "plotting" and self.kind == "plot" and self.proc:
+                self._stop_background()
+                self.cancel_requested = self.pause_requested = True
+                self.proc.send_signal(signal.SIGINT)
                 return
-            args = [str(self.resume_svg), "--mode", "res_home", "-o", os.devnull]
-            self._spawn("task", "Returning home", args + settings_mod.to_args(self.settings, self.st["mode"]), done)
+            if self.st["state"] != "paused":
+                raise Busy("There is no job to cancel.")
+            self._require_idle()
+            self._cancel_paused()
+
+    def _clear_job(self):
+        self.resume_svg.unlink(missing_ok=True)
+        self.st.update(state="ready", progress=None, elapsed_base=0, message="")
+
+    def _cancel_paused(self):
+        try:
+            moved = resume_moved(self.resume_svg.read_bytes())
+        except OSError:
+            moved = False
+        if not moved:
+            self._log("cancel: carriage did not leave Home; no return move")
+            self._clear_job()
+            return
+
+        def done(code, out):
+            if code == 0 or not self.resume_svg.exists():
+                self._clear_job()
+            else:
+                self.st["message"] = classify_exit(code, out)[1]
+
+        if self._machine_ready():
+            options = {**settings_mod.to_options(self.settings, self.st["mode"]), "mode": "res_home"}
+            self._run_in_process("Returning home", options, self.resume_svg, done)
+            return
+        args = [str(self.resume_svg), "--mode", "res_home", "-o", os.devnull]
+        self._spawn("task", "Returning home", args + settings_mod.to_args(self.settings, self.st["mode"]), done)
 
     def manual(self, cmd: str, overrides: dict = None) -> None:
         if cmd not in MANUAL:

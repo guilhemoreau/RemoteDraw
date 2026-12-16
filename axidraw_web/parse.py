@@ -99,6 +99,24 @@ def parse_progress(chunk: str):
     return int(found[-1]) if found else None
 
 
+def resume_moved(data: bytes) -> bool:
+    """True when an axicli output file says the carriage left Home (plotdata last_x/last_y in mm,
+    pause_dist in µm). Missing or unreadable data counts as not moved: never send a move blind."""
+    try:
+        root = ET.fromstring(data)
+    except (ET.ParseError, ValueError):
+        return False
+    for el in root.iter():
+        if el.tag.rsplit("}", 1)[-1] == "plotdata":
+            try:
+                x, y = abs(float(el.get("last_x", 0))), abs(float(el.get("last_y", 0)))
+                dist = float(el.get("pause_dist", 0))
+            except ValueError:
+                return False
+            return x > 0.01 or y > 0.01 or dist > 0
+    return False
+
+
 # axicli prints these and still exits 0
 _REFUSED = {"does not have valid dimensions": "This file has no page size. Set its width and height in mm."}
 

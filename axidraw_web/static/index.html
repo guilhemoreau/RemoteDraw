@@ -282,7 +282,7 @@ function render(){
  show("b-run",has&&IDLE.includes(st),cut&&!S.cut_ready);
  show("b-pause",st==="plotting");
  show("b-resume",st==="paused");
- show("b-cancel",st==="paused");
+ show("b-cancel",st==="paused"||st==="plotting");
  const prog=["plotting","paused","done"].includes(st);
  $("progress").hidden=!prog;
  if(prog){const p=S.progress;$("fill").style.width=(p||0)+"%";$("pct").textContent=p!=null?p+" %":"";$("elapsed").textContent=fmtClock(S.elapsed_s)}

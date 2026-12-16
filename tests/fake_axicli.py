@@ -16,9 +16,12 @@ behaviour = os.environ.get("FAKE_AXICLI", "done")
 
 
 def write_output():
+    """Like axicli's output file: the plot with a plotdata element holding the carriage position."""
     if out_file and out_file != "/dev/null":
+        x, y, dist = os.environ.get("FAKE_POS", "12.5,3.0,1000").split(",")
         with open(out_file, "w") as f:
-            f.write("<svg/>")
+            f.write(f'<svg xmlns="http://www.w3.org/2000/svg"><plotdata last_x="{x}" last_y="{y}" '
+                    f'pause_dist="{dist}" pause_ref="{dist}"/></svg>')
 
 
 def err(msg):
