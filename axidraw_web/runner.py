@@ -18,7 +18,8 @@ from . import settings as settings_mod
 from .parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm, with_size
 
 PERSISTED = ("state", "mode", "filename", "width_mm", "height_mm", "estimate_s", "elapsed_base", "progress",
-             "message", "cut_ready", "cut_estimate_s", "cut_stats", "cut_message")
+             "message", "cut_ready", "cut_estimate_s", "cut_stats", "cut_message", "view")
+VIEWS = ("plot", "cut")
 MANUAL = {
     "pen_up": ("raise_pen", "Raising pen"),
     "pen_down": ("lower_pen", "Lowering pen"),
@@ -59,11 +60,13 @@ class Runner:
         self.started_at = None
         self.pause_requested = False
         self.bg_steps = []
+        self.bg_current = None
         self.bg_gen = 0
         self.stale = None  # None | "cut" | "full": settings changed while a job ran
         self.settings = settings_mod.load(self.dir / "settings.json")
         self.st = {k: None for k in PERSISTED}
-        self.st.update(state="empty", mode="plot", elapsed_base=0, message="", cut_ready=False, cut_message="")
+        self.st.update(state="empty", mode="plot", elapsed_base=0, message="", cut_ready=False, cut_message="",
+                       view="plot")
         try:
             stored = json.loads((self.dir / "state.json").read_text())
             self.st.update({k: stored[k] for k in PERSISTED if k in stored})
@@ -93,7 +96,9 @@ class Runner:
             if self.st["cut_ready"] and not (self.cut_svg.exists() and self.cut_preview.exists()):
                 self.st["cut_ready"] = False
             self._save()
-            if self.st["state"] in IDLE and (not self.st["cut_ready"] or self.st["estimate_s"] is None):
+            if self.st["view"] not in VIEWS:
+                self.st["view"] = "plot"
+            if self.st["state"] in IDLE and (self._wants_cut() or self.st["estimate_s"] is None):
                 self._prepare(full=True)
 
     def _save(self):
@@ -110,6 +115,39 @@ class Runner:
             out["background"] = self.kind == "background" or bool(self.bg_steps)
             out["busy_label"] = self.label if self.kind in ("task", "background") else ""
             return out
+
+    def set_view(self, view: str) -> None:
+        """The page's mode. The cut path is only prepared in cut view."""
+        if view not in VIEWS:
+            raise ValueError(f"view: unknown view {view!r}")
+        with self.lock:
+            if view == self.st["view"]:
+                return
+            self.st["view"] = view
+            self._save()
+            if view == "plot":
+                cut_steps = (self._bg_build_cut, self._bg_estimate_cut)
+                self.bg_steps = [f for f in self.bg_steps if f not in cut_steps]
+                if self.bg_current in cut_steps:
+                    remaining = self.bg_steps
+                    self._stop_background()
+                    self.bg_steps = remaining
+                    self._next_background()
+            elif self._wants_cut() and self.st["state"] in IDLE and self.kind in (None, "background"):
+                if self.kind == "background" or self.bg_steps:
+                    for f in self._cut_steps():
+                        if f not in self.bg_steps and f != self.bg_current:
+                            self.bg_steps.append(f)
+                else:
+                    self.bg_steps = self._cut_steps()
+                    self._next_background()
+
+    def _wants_cut(self):
+        return self.st["view"] == "cut" and not self.st["cut_ready"]
+
+    def _cut_steps(self):
+        steps = [] if self.digest_svg.exists() else [self._bg_digest]
+        return steps + [self._bg_build_cut, self._bg_estimate_cut]
 
     def get_settings(self) -> dict:
         with self.lock:
@@ -158,6 +196,7 @@ class Runner:
     def _stop_background(self):
         self.bg_gen += 1
         self.bg_steps = []
+        self.bg_current = None
         if self.kind == "background":
             proc = self.proc
             self.proc, self.kind, self.label = None, None, ""
@@ -197,8 +236,8 @@ class Runner:
         threading.Thread(target=work, daemon=True).start()
 
     def _after_task(self):
-        if self.st["state"] in IDLE and (self.stale or not self.st["cut_ready"]):
-            full = self.stale == "full" or not self.digest_svg.exists()
+        if self.st["state"] in IDLE and (self.stale or self._wants_cut() or self.st["estimate_s"] is None):
+            full = self.stale == "full" or self.st["estimate_s"] is None or not self.digest_svg.exists()
             self.stale = None
             self._prepare(full=full)
 
@@ -239,9 +278,12 @@ class Runner:
         steps = []
         if full:
             steps.append(self._bg_estimate_plot)
-        if full or not self.digest_svg.exists():
-            steps.append(self._bg_digest)
-        steps += [self._bg_build_cut, self._bg_estimate_cut]
+        if self.st["view"] == "cut":
+            if full or not self.digest_svg.exists():
+                steps.append(self._bg_digest)
+            steps += [self._bg_build_cut, self._bg_estimate_cut]
+        elif full:
+            self.digest_svg.unlink(missing_ok=True)  # stale; rebuilt when needed
         self.st["cut_ready"] = False
         self.st["cut_estimate_s"] = None
         if full:
@@ -250,8 +292,10 @@ class Runner:
         self._next_background()
 
     def _next_background(self):
+        self.bg_current = None
         if self.bg_steps and self.kind is None:
-            self.bg_steps.pop(0)()
+            self.bg_current = self.bg_steps.pop(0)
+            self.bg_current()
 
     def _bg_estimate_plot(self):
         def done(code, out):

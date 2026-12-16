@@ -389,8 +389,10 @@ function tab(){
  document.querySelector("main").dataset.tab=tabName;$("sec-job").hidden=tabName==="advanced";$("sec-advanced").hidden=tabName!=="advanced";
  $("sec-plot").hidden=tabName!=="plot";$("sec-cut").hidden=tabName!=="cut";
  document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===tabName));
+ if(tabName!=="advanced"&&tabName!==sentView){sentView=tabName;api("PUT","/api/view",{view:tabName}).then(d=>{S=d;render()}).catch(()=>{sentView=""})}
  render();
 }
+let sentView="";
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
  if(b.dataset.tab==="plot")history.replaceState(null,"",location.pathname);else history.replaceState(null,"","#"+b.dataset.tab);
  tab();

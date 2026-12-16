@@ -90,6 +90,12 @@ class ServerTest(unittest.TestCase):
         status, _, _ = self.req("PUT", "/api/settings", b"{nope")
         self.assertEqual(status, 400)
 
+    def test_view_put(self):
+        status, body, _ = self.req("PUT", "/api/view", {"view": "cut"})
+        self.assertEqual((status, body["view"]), (200, "cut"))
+        status, body, _ = self.req("PUT", "/api/view", {"view": "x"})
+        self.assertEqual(status, 400)
+
     def test_plot_conflict(self):
         self.upload()
         os.environ["FAKE_AXICLI"] = "slow"
@@ -121,6 +127,7 @@ class ServerTest(unittest.TestCase):
         raise AssertionError(st)
 
     def test_cut_flow(self):
+        self.req("PUT", "/api/view", {"view": "cut"})
         self.upload()
         st = self.wait_state(lambda s: s["cut_ready"] and not s["background"])
         status, data, ctype = self.req("GET", "/api/file?kind=cut")
@@ -138,6 +145,7 @@ class ServerTest(unittest.TestCase):
 
     def test_cut_before_ready_conflict(self):
         os.environ["FAKE_DIGEST"] = "empty"
+        self.req("PUT", "/api/view", {"view": "cut"})
         self.upload()
         self.wait_state(lambda s: not s["background"])
         status, body, _ = self.req("POST", "/api/cut")

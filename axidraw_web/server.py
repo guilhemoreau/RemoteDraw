@@ -77,9 +77,15 @@ class Handler(BaseHTTPRequestHandler):
             self._error(404, "Not found.")
 
     def do_PUT(self):
-        if urlsplit(self.path).path != "/api/settings":
-            return self._error(404, "Not found.")
-        self._guard(lambda: self._json(self.runner.set_settings(self._json_body())))
+        path = urlsplit(self.path).path
+        if path == "/api/settings":
+            return self._guard(lambda: self._json(self.runner.set_settings(self._json_body())))
+        if path == "/api/view":
+            def view():
+                self.runner.set_view(str(self._json_body().get("view")))
+                self._json(self.runner.state())
+            return self._guard(view)
+        self._error(404, "Not found.")
 
     def do_POST(self):
         path = urlsplit(self.path).path

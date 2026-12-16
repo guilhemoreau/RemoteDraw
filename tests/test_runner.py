@@ -65,8 +65,9 @@ class RunnerTest(unittest.TestCase):
     def calls_with(self, flag, first_suffix=None):
         return [c for c in self.calls() if flag in c and (first_suffix is None or c[0].endswith(first_suffix))]
 
-    def ready(self, behaviour="done"):
+    def ready(self, behaviour="done", view="cut"):
         r = self.runner()
+        r.set_view(view)
         r.upload("drawing.svg", SVG)
         wait_for(r, lambda s: not s["background"] and not s["busy"])
         os.environ["FAKE_AXICLI"] = behaviour
@@ -93,11 +94,50 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("raise_pen", log)
         self.assertIn("exit=0", log)
 
+    def test_plot_view_never_builds_cut_path(self):
+        r = self.ready("done", view="plot")
+        st = r.state()
+        self.assertFalse(st["cut_ready"])
+        self.assertFalse(st["background"])
+        self.assertAlmostEqual(st["estimate_s"], 7.234)
+        self.assertFalse((self.dir / "cut.svg").exists())
+        self.assertEqual(self.calls_with("--preview", "cut.svg"), [])
+
+    def test_cut_view_builds_cut_path(self):
+        r = self.ready("done", view="plot")
+        r.set_view("cut")
+        st = wait_for(r, lambda s: s["cut_ready"] and not s["background"])
+        self.assertEqual(st["cut_stats"], {"shapes": 1, "holes": 1, "lines": 1})
+        self.assertAlmostEqual(st["cut_estimate_s"], 7.234)
+        self.assertEqual(st["view"], "cut")
+
+    def test_back_to_plot_stops_cut_work(self):
+        os.environ["FAKE_DIGEST"] = "slow"
+        r = self.runner()
+        r.set_view("cut")
+        r.upload("drawing.svg", SVG)
+        r.set_view("plot")
+        st = wait_for(r, lambda s: not s["background"], timeout=10)
+        self.assertFalse(st["cut_ready"])
+        self.assertFalse((self.dir / "cut.svg").exists())
+        self.assertEqual(self.calls_with("--preview", "cut.svg"), [])
+
+    def test_set_view_rejects_unknown(self):
+        with self.assertRaises(ValueError):
+            self.runner().set_view("advanced")
+
+    def test_view_survives_restart(self):
+        r = self.runner()
+        r.set_view("cut")
+        r.shutdown(5)
+        self.assertEqual(self.runner().state()["view"], "cut")
+
     def test_initial_empty(self):
         self.assertEqual(self.runner().state()["state"], "empty")
 
     def test_upload_sets_ready_size_estimate(self):
         r = self.runner()
+        r.set_view("cut")
         r.upload("drawing.svg", SVG)
         st = r.state()
         self.assertEqual(st["state"], "ready")
@@ -319,6 +359,7 @@ class RunnerTest(unittest.TestCase):
 
     def test_digest_uses_machine_model_and_rotation(self):
         r = self.runner()
+        r.set_view("cut")
         r.set_settings({"model": 2, "auto_rotate": False})
         r.upload("a.svg", SVG)
         wait_for(r, lambda s: not s["background"])
@@ -353,6 +394,13 @@ class RunnerTest(unittest.TestCase):
 
     def test_plot_preempts_background(self):
         r = self.runner()
+        r.upload("drawing.svg", SVG)
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "done")
+        # plot view: the interrupted estimate comes back, no cut path
+        st = wait_for(r, lambda s: s["estimate_s"] is not None and not s["background"])
+        self.assertFalse(st["cut_ready"])
+        r.set_view("cut")
         r.upload("drawing.svg", SVG)
         r.plot()
         wait_for(r, lambda s: s["state"] == "done")
