@@ -648,9 +648,20 @@ class RunnerTest(unittest.TestCase):
         r = self.ready("done")
         r.plot()
         wait_for(r, lambda s: s["state"] == "done")
-        st = Runner(self.dir, FAKE).state()
-        self.assertEqual(st["state"], "done")
+        r2 = Runner(self.dir, FAKE)
+        self.runners.append(r2)
+        st = r2.state()
+        # a finished job is cleared on restart: file kept, ready to plot again, no progress bar
+        self.assertEqual((st["state"], st["progress"], st["elapsed_s"]), ("ready", None, 0))
         self.assertEqual(st["filename"], "drawing.svg")
+
+    def test_new_upload_clears_finished_job(self):
+        r = self.ready("done")
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "done")
+        r.upload("other.svg", SVG)
+        st = r.state()
+        self.assertEqual((st["state"], st["progress"], st["elapsed_s"]), ("ready", None, 0))
 
 
 if __name__ == "__main__":

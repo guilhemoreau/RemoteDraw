@@ -129,6 +129,8 @@ class Runner:
             if self.st["state"] == "plotting":
                 self.st["state"] = "paused" if self.resume_svg.exists() else "error"
                 self.st["message"] = "Server restarted during plot."
+            if self.st["state"] == "done":  # a finished job does not outlive a restart
+                self.st.update(state="ready", progress=None, elapsed_base=0, message="")
             if self.st["state"] != "empty" and not self.current.exists():
                 self.st.update(state="empty", filename=None, message="", cut_ready=False)
             if self.st["cut_ready"] and not (self.cut_svg.exists() and self.cut_preview.exists()):
