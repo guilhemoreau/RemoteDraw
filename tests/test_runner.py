@@ -468,7 +468,7 @@ class RunnerTest(unittest.TestCase):
     def test_digest_uses_machine_model_and_rotation(self):
         r = self.runner()
         r.set_view("cut")
-        r.set_settings({"model": 2, "auto_rotate": False})
+        r.set_settings({"model": 2, "orientation": "none"})
         r.upload("a.svg", SVG)
         wait_for(r, lambda s: not s["background"])
         call = self.calls_with("--digest")[-1]
@@ -575,6 +575,40 @@ class RunnerTest(unittest.TestCase):
         r.plot()
         with self.assertRaises(Busy):
             r.poweroff()
+
+    def test_digest_of_turned_page(self):
+        r = self.runner()
+        r.set_settings({"orientation": "right"})
+        r.upload("a.svg", SVG)
+        wait_for(r, lambda s: not s["background"])
+        call = self.calls_with("--digest")[-1]
+        self.assertTrue(call[0].endswith("oriented.svg"))
+        self.assertIn("--no_rotate", call)
+        self.assertIn(b"matrix(0,1,-1,0", (self.dir / "oriented.svg").read_bytes())
+
+    def test_orientation_change_redoes_digest(self):
+        r = self.ready("done", view="plot")
+        before = len(self.calls_with("--digest"))
+        r.set_settings({"orientation": "flip"})
+        wait_for(r, lambda s: not s["background"])
+        self.assertEqual(len(self.calls_with("--digest")), before + 1)
+
+    def test_restart_refused_while_plotting(self):
+        r = self.ready("slow")
+        r.plot()
+        with self.assertRaises(Busy):
+            r.restart()
+
+    def test_restart_runs_command(self):
+        marker = Path(self.tmp.name) / "restarted"
+        r = Runner(self.dir, FAKE, restart_cmd=[sys.executable, "-c", f"open({str(marker)!r}, 'w')"], power_delay=0)
+        self.runners.append(r)
+        r.restart()
+        end = time.time() + 5
+        while not marker.exists() and time.time() < end:
+            time.sleep(0.02)
+        self.assertTrue(marker.exists())
+        self.assertEqual(r.state()["busy_label"], "Restarting")
 
     def test_poweroff_runs_command(self):
         marker = Path(self.tmp.name) / "off"

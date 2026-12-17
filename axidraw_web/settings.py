@@ -20,7 +20,7 @@ SPEC = {
     "pen_delay_down": ("int", (0, 5000), 0),
     "const_speed": ("bool", None, False),
     "reordering": ("choice", (0, 1, 2, 4), 0),
-    "auto_rotate": ("bool", None, True),
+    "orientation": ("choice", ("auto", "none", "right", "flip", "left"), "auto"),
     "penlift": ("int", (1, 3), 1),
     "cut_type": ("choice", ("auto", "shapes", "holes"), "auto"),
     "cut_passes": ("int", (1, 10), 1),
@@ -35,6 +35,15 @@ BASIC_KEYS = ("speed_pendown", "speed_penup", "accel", "copies", "page_delay")
 CUT_KEYS = ("cut_type", "cut_passes", "cut_speed", "cut_depth")
 ADVANCED_KEYS = tuple(k for k in SPEC if k not in BASIC_KEYS + CUT_KEYS)
 CUT_ONLY = ("cut_type", "cut_passes", "cut_speed", "cut_depth", "blade_offset", "cut_overlap")
+# clockwise degrees for each fixed orientation; "auto" turns portrait pages counter-clockwise, as axicli does
+TURNS = {"none": 0, "right": 90, "flip": 180, "left": 270}
+
+
+def rotation(s: dict, width_mm, height_mm) -> int:
+    """Clockwise degrees the page is turned before plotting."""
+    if s["orientation"] == "auto":
+        return 270 if (width_mm and height_mm and height_mm > width_mm) else 0
+    return TURNS[s["orientation"]]
 
 
 def validate(data: dict) -> dict:
@@ -71,7 +80,10 @@ def to_options(s: dict, mode: str = "plot") -> dict:
     """AxiDraw option values. Cut mode: cut speed and knife depth, one copy, path order kept as built."""
     if mode == "cut":
         s = {**s, "speed_pendown": s["cut_speed"], "pen_pos_down": s["cut_depth"], "copies": 1, "reordering": 4}
-    return {k: s[k] for k in SPEC if k not in CUT_ONLY}
+    out = {k: s[k] for k in SPEC if k not in CUT_ONLY and k != "orientation"}
+    # only "auto" leaves the turn to axicli; fixed orientations are applied to the file by the server
+    out["auto_rotate"] = s["orientation"] == "auto"
+    return out
 
 
 def to_args(s: dict, mode: str = "plot") -> list:
@@ -91,7 +103,10 @@ def to_args(s: dict, mode: str = "plot") -> list:
 
 def load(path: Path) -> dict:
     try:
-        return validate(json.loads(Path(path).read_text()))
+        data = json.loads(Path(path).read_text())
+        if isinstance(data, dict) and "auto_rotate" in data:  # settings saved before orientation existed
+            data["orientation"] = "auto" if data.pop("auto_rotate") else "none"
+        return validate(data)
     except (OSError, ValueError):
         return dict(DEFAULTS)
 

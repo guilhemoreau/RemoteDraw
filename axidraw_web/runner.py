@@ -15,12 +15,12 @@ import time
 from pathlib import Path
 
 from . import settings as settings_mod
-from .parse import classify_exit, is_svg, parse_estimate, parse_progress, resume_moved, svg_size_mm, with_size
+from .parse import classify_exit, is_svg, parse_estimate, parse_progress, resume_moved, rotate_svg, svg_size_mm, with_size
 
 PERSISTED = ("state", "mode", "filename", "width_mm", "height_mm", "estimate_s", "elapsed_base", "progress",
              "message", "cut_ready", "cut_estimate_s", "cut_stats", "cut_message", "view")
 VIEWS = ("plot", "cut")
-PLOB_KEYS = {"model", "auto_rotate", "reordering"}  # settings baked into digest.svg
+PLOB_KEYS = {"model", "orientation", "reordering"}  # settings baked into digest.svg
 LEVELS = (None, "cut", "plot", "full")  # how much background work a change needs, smallest first
 
 
@@ -53,9 +53,11 @@ PKG_ROOT = str(Path(__file__).resolve().parents[1])
 
 class Runner:
     def __init__(self, data_dir: Path, axicli: list, machine=None,
-                 power_cmd=("sudo", "-n", "systemctl", "poweroff"), power_delay=1.0):
+                 power_cmd=("sudo", "-n", "systemctl", "poweroff"), power_delay=1.0,
+                 restart_cmd=("sudo", "-n", "systemctl", "restart", "axidraw-web")):
         self.machine = machine
         self.power_cmd, self.power_delay = list(power_cmd), power_delay
+        self.restart_cmd = list(restart_cmd)
         self.dir = Path(data_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.axicli = list(axicli)
@@ -88,19 +90,38 @@ class Runner:
     resume_svg = property(lambda self: self.dir / "resume.svg")
     resume_tmp = property(lambda self: self.dir / "resume.tmp")
     digest_svg = property(lambda self: self.dir / "digest.svg")
+    oriented = property(lambda self: self.dir / "oriented.svg")
+
+    def source(self):
+        """The drawing as it is to be plotted: current.svg, or a turned copy for a fixed orientation."""
+        turn = 0
+        if self.settings["orientation"] != "auto":
+            turn = settings_mod.rotation(self.settings, self.st["width_mm"], self.st["height_mm"])
+        if not turn:
+            return self.current
+        tag = f"<!-- turned {turn} -->".encode()
+        try:
+            if self.oriented.read_bytes().endswith(tag):
+                return self.oriented
+        except OSError:
+            pass
+        tmp = self.dir / "oriented.svg.tmp"
+        tmp.write_bytes(rotate_svg(self.current.read_bytes(), turn) + tag)
+        os.replace(tmp, self.oriented)
+        return self.oriented
     cut_svg = property(lambda self: self.dir / "cut.svg")
     cut_preview = property(lambda self: self.dir / "cut-preview.svg")
 
     def job_file_for(self, mode):
         if mode == "cut":
             return self.cut_svg
-        return self.digest_svg if self.digest_svg.exists() else self.current
+        return self.digest_svg if self.digest_svg.exists() else self.source()
 
     def job_file(self):
         if self.st["mode"] == "cut":
             return self.cut_svg
         # the prepared Plob plots without re-reading the SVG; fall back when it is missing
-        return self.digest_svg if self.digest_svg.exists() else self.current
+        return self.digest_svg if self.digest_svg.exists() else self.source()
 
     # ---- state -------------------------------------------------------
     def recover(self):
@@ -356,9 +377,9 @@ class Runner:
                 self.st["cut_message"] = classify_exit(1, out)[1]
         # The Plob: model sets the travel limits it is clipped to, rotation and path order are baked in.
         s = self.settings
-        args = [str(self.current), "--digest", "2", "-o", str(self.digest_svg), "--model", str(s["model"]),
+        args = [str(self.source()), "--digest", "2", "-o", str(self.digest_svg), "--model", str(s["model"]),
                 "--reordering", str(s["reordering"])]
-        if not s["auto_rotate"]:
+        if s["orientation"] != "auto":
             args.append("--no_rotate")
         self._spawn("background", "Preparing file", args, done)
 
@@ -404,7 +425,7 @@ class Runner:
             tmp = self.dir / "current.svg.tmp"
             tmp.write_bytes(data)
             os.replace(tmp, self.current)
-            for f in (self.resume_svg, self.digest_svg, self.cut_svg, self.cut_preview):
+            for f in (self.resume_svg, self.digest_svg, self.cut_svg, self.cut_preview, self.oriented):
                 f.unlink(missing_ok=True)
             size = svg_size_mm(data) or (None, None)
             self.st.update(state="ready", mode="plot", filename=clean_filename(filename), width_mm=size[0],
@@ -544,16 +565,24 @@ class Runner:
 
     def poweroff(self) -> None:
         """Shut the Pi down. Refused while a job runs; a paused job survives and can be resumed after boot."""
+        self._system(self.power_cmd, "Shutting down", "Pause the job before shutting down.")
+
+    def restart(self) -> None:
+        """Restart this server (systemd). Refused while a job runs; a paused job survives."""
+        self._system(self.restart_cmd, "Restarting", "Pause the job before restarting the server.")
+
+    def _system(self, cmd, label, refusal) -> None:
         with self.lock:
             if self.st["state"] == "plotting":
-                raise Busy("Pause the job before shutting down.")
+                raise Busy(refusal)
             self._require_idle()
-            self.proc, self.kind, self.label = object(), "task", "Shutting down"
+            self.proc, self.kind, self.label = object(), "task", label
             self._save()
+            self._log(f"system {label}: $ {' '.join(cmd)}")
 
             def later():
                 time.sleep(self.power_delay)
-                subprocess.run(self.power_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
             threading.Thread(target=later, daemon=True).start()
 

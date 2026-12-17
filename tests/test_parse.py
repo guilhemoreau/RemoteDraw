@@ -1,6 +1,6 @@
 import unittest
 
-from axidraw_web.parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm, with_size, resume_moved
+from axidraw_web.parse import classify_exit, is_svg, parse_estimate, parse_progress, svg_size_mm, with_size, resume_moved, rotate_svg
 
 NS = 'xmlns="http://www.w3.org/2000/svg"'
 
@@ -104,3 +104,51 @@ class TestOutput(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRotate(unittest.TestCase):
+    """rotate_svg turns the whole page clockwise by 90, 180 or 270 degrees."""
+    SRC = (f'<svg {NS} width="100mm" height="50mm" viewBox="10 20 200 100">'
+           '<path d="M10 20 L210 20"/></svg>').encode()
+
+    @staticmethod
+    def apply(m, x, y):
+        a, b, c, d, e, f = m
+        return (a * x + c * y + e, b * x + d * y + f)
+
+    def matrix(self, out):
+        import re
+        m = re.search(rb'<g transform="matrix\(([^)]*)\)">', out)
+        self.assertIsNotNone(m)
+        return [float(v) for v in m.group(1).split(b",")]
+
+    def test_zero_is_unchanged(self):
+        self.assertEqual(rotate_svg(self.SRC, 0), self.SRC)
+
+    def test_clockwise(self):
+        out = rotate_svg(self.SRC, 90)
+        self.assertEqual(svg_size_mm(out), (50, 100))
+        self.assertIn(b'viewBox="0 0 100 200"', out)
+        m = self.matrix(out)
+        # top-left of the drawing goes to the top-right, top-right to the bottom-right
+        self.assertEqual(self.apply(m, 10, 20), (100, 0))
+        self.assertEqual(self.apply(m, 210, 20), (100, 200))
+        self.assertIn(b'<path d="M10 20 L210 20"/></g></svg>', out)
+
+    def test_counter_clockwise(self):
+        out = rotate_svg(self.SRC, 270)
+        self.assertEqual(svg_size_mm(out), (50, 100))
+        m = self.matrix(out)
+        self.assertEqual(self.apply(m, 10, 20), (0, 200))
+        self.assertEqual(self.apply(m, 210, 20), (0, 0))
+
+    def test_half_turn(self):
+        out = rotate_svg(self.SRC, 180)
+        self.assertEqual(svg_size_mm(out), (100, 50))
+        m = self.matrix(out)
+        self.assertEqual(self.apply(m, 10, 20), (200, 100))
+
+    def test_no_viewbox_uses_px(self):
+        out = rotate_svg(f'<svg {NS} width="96px" height="48px"><circle r="1"/></svg>'.encode(), 90)
+        self.assertIn(b'viewBox="0 0 48 96"', out)
+        self.assertIn(b'width="12.700mm"', out)

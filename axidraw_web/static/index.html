@@ -49,6 +49,7 @@ nav button[aria-selected=true]{border-bottom-color:#000;font-weight:700}
 .progress{display:flex;align-items:center;gap:16px;margin-top:16px}
 .run{border-top:1px solid #000;margin-top:24px;background:#fff}
 .run .actions{margin-top:16px}
+.run .progress{margin-top:20px}
 .track{flex:1;border-top:1px solid #000;position:relative;height:0}
 .fill{position:absolute;left:0;top:-2px;height:3px;background:#000;width:0;transition:width .4s linear}
 #msg{min-height:22px;margin:12px 0 0}
@@ -127,6 +128,7 @@ h2:first-child{margin-top:0}
  </div>
  <input type="file" id="file" accept=".svg,image/svg+xml" hidden>
  <hr>
+ <div id="sec-place"></div>
  <div id="sec-plot"></div>
  <div id="sec-cut" hidden></div>
  <hr>
@@ -138,15 +140,15 @@ h2:first-child{margin-top:0}
   <button class="text manual" data-cmd="home">Home</button>
  </div>
  <div class="run">
+  <div class="progress" id="progress" hidden>
+   <div class="track"><div class="fill" id="fill"></div></div>
+   <span id="pct" class="meta"></span><span id="elapsed" class="meta"></span>
+  </div>
   <div class="actions">
    <button class="primary" id="b-run" hidden>Plot</button>
    <button id="b-pause" hidden>Pause</button>
    <button class="primary" id="b-resume" hidden>Resume</button>
    <button id="b-cancel" hidden>Cancel</button>
-  </div>
-  <div class="progress" id="progress" hidden>
-   <div class="track"><div class="fill" id="fill"></div></div>
-   <span id="pct" class="meta"></span><span id="elapsed" class="meta"></span>
   </div>
   <p id="msg" class="meta" role="status"></p>
  </div>
@@ -156,7 +158,7 @@ h2:first-child{margin-top:0}
  <h2>Pen</h2><div id="adv-pen"></div>
  <h2>Cutting</h2><div id="adv-cut"></div>
  <h2>Machine</h2><div id="adv-machine"></div>
- <div class="tools"><button class="text" id="poweroff">Shut down Pi</button><span class="meta" id="off-msg"></span></div>
+ <div class="tools"><button class="text" id="restart">Restart server</button><button class="text" id="poweroff">Shut down Pi</button><span class="meta" id="off-msg"></span></div>
  <hr>
  <button class="text" id="reset">Reset to defaults</button>
 </section>
@@ -164,9 +166,12 @@ h2:first-child{margin-top:0}
 
 <script>
 "use strict";
-const DEFAULTS={speed_pendown:25,speed_penup:75,accel:75,model:1,copies:1,page_delay:15,pen_pos_up:60,pen_pos_down:30,pen_rate_raise:75,pen_rate_lower:50,pen_delay_up:0,pen_delay_down:0,const_speed:false,reordering:0,auto_rotate:true,penlift:1,cut_type:"auto",cut_passes:1,cut_speed:15,cut_depth:20,blade_offset:0.25,cut_overlap:2};
+const DEFAULTS={speed_pendown:25,speed_penup:75,accel:75,model:1,copies:1,page_delay:15,pen_pos_up:60,pen_pos_down:30,pen_rate_raise:75,pen_rate_lower:50,pen_delay_up:0,pen_delay_down:0,const_speed:false,reordering:0,orientation:"auto",penlift:1,cut_type:"auto",cut_passes:1,cut_speed:15,cut_depth:20,blade_offset:0.25,cut_overlap:2};
 // [key, label, type, a, b, hint, test-as]  type: range | number | float | select | check
 const GROUPS={
+ "sec-place":[
+  ["orientation","Orientation","select",[["auto","Auto: portrait turned left"],["none","As drawn"],["right","Turn right 90°"],["left","Turn left 90°"],["flip","Upside down"]]],
+ ],
  "sec-plot":[
   ["speed_pendown","Drawing speed","range",1,100],
   ["speed_penup","Travel speed","range",1,100],
@@ -188,7 +193,7 @@ const GROUPS={
   ["pen_delay_up","Delay after raise","number",0,5000,"Milliseconds"],
   ["pen_delay_down","Delay after lower","number",0,5000,"Milliseconds"],
   ["const_speed","Constant speed","check"],
-  ["reordering","Path order","select",[[0,"Connect adjoining"],[1,"Reorder for speed"],[2,"Reorder and reverse"],[4,"Keep file order"]]],
+  ["reordering","Path order","select",[[0,"Join touching ends"],[1,"Join and reorder for speed"],[2,"Join, reorder and reverse"],[4,"Keep file order"]],null,"Join: ends closer than 0.15 mm are drawn without lifting the pen."],
  ],
  "adv-cut":[
   ["blade_offset","Blade offset","float",0,2,"Millimetres from holder axis to blade tip",null,0.05],
@@ -196,7 +201,6 @@ const GROUPS={
  ],
  "adv-machine":[
   ["model","Model","select",[[1,"A4 / V3 / SE-A4"],[2,"A3 / V3 / SE-A3"],[3,"V3 XLX"],[4,"MiniKit"],[5,"SE/A1"],[6,"SE/A2"],[7,"V3/B6"]]],
-  ["auto_rotate","Auto-rotate","check"],
   ["penlift","Servo","select",[[1,"Default"],[2,"Standard"],[3,"Narrow-band brushless"]]],
  ],
 };
@@ -268,18 +272,22 @@ function plural(n,w){return `${n} ${w}${n===1?"":"s"}`}
 function setMsg(t){localMsg=t;$("msg").textContent=t||S.message||""}
 
 // Placement as the AxiDraw does it: page corner at home, portrait pages turned counter-clockwise when Auto-rotate is on.
+const TURNS={none:0,right:90,flip:180,left:270};
 function placed(){
- const w=S.width_mm,h=S.height_mm,rot=!!settings.auto_rotate&&h>w;
- return {w,h,rot,pw:rot?h:w,ph:rot?w:h};
+ const w=S.width_mm,h=S.height_mm,o=settings.orientation;
+ const turn=o==="auto"?(h>w?270:0):TURNS[o]||0,side=turn%180!==0;
+ return {w,h,turn,pw:side?h:w,ph:side?w:h};
 }
+// clockwise turns of a w × h image placed at 0,0, matching the server's rotate_svg
+function turnMatrix(t,w,h){return t===90?`matrix(0,1,-1,0,${h},0)`:t===180?`matrix(-1,0,0,-1,${w},${h})`:t===270?`matrix(0,-1,1,0,0,${w})`:""}
 function sizeText(){
- const p=placed(),t=`${Math.round(S.width_mm)} × ${Math.round(S.height_mm)} mm`+(p.rot?" · turned to landscape":"");
+ const p=placed(),t=`${Math.round(S.width_mm)} × ${Math.round(S.height_mm)} mm`+(p.turn?` · turned ${p.turn===180?"upside down":p.turn===90?"right":"left"}`:"");
  return p.pw>SHEET[0]+0.5||p.ph>SHEET[1]+0.5?t+" · larger than A3: the faded part will not plot":t;
 }
 function drawSheet(key){
  const p=placed(),[A,B]=SHEET,W=Math.max(A,p.pw),H=Math.max(B,p.ph);
  const href="/api/file?v="+encodeURIComponent(key);
- const tf=p.rot?` transform="matrix(0,-1,1,0,0,${p.w})"`:"";
+ const tf=p.turn?` transform="${turnMatrix(p.turn,p.w,p.h)}"`:"";
  const img=`<image href="${href}" width="${p.w}" height="${p.h}" preserveAspectRatio="none"${tf}/>`;
  const big=p.pw>A+0.5||p.ph>B+0.5,small=p.pw<A-0.5||p.ph<B-0.5;
  $("sheet").innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-PAD} ${-PAD} ${W+2*PAD} ${H+2*PAD}" role="img" aria-label="Drawing on an A3 sheet">`+
@@ -304,7 +312,7 @@ function render(){
  $("drop").textContent=!has?"Drop SVG or choose file":S.cut_message||"Preparing cut path…";
  $("sheet").hidden=!(has&&!cut);
  $("cutview").hidden=$("zoom").hidden=$("legend").hidden=!showCut;
- if(has&&!cut){const key=`${S.filename}|${S.width_mm}|${S.height_mm}|${uploads}|${settings.auto_rotate}`;if(key!==previewKey){drawSheet(key);previewKey=key}}
+ if(has&&!cut){const key=`${S.filename}|${S.width_mm}|${S.height_mm}|${uploads}|${settings.orientation}`;if(key!==previewKey){drawSheet(key);previewKey=key}}
  if(showCut){const key=`${uploads}|${cutBuilds}`;if(key!==cutKey){cutKey=key;loadCutView(key)}}
  $("fname").textContent=has?S.filename:"";
  $("size").textContent=has&&S.width_mm?sizeText():"";
@@ -330,7 +338,7 @@ function render(){
  const manualOff=lock||st==="plotting"||st==="paused";
  document.querySelectorAll(".manual").forEach(b=>b.disabled=manualOff);
  $("reset").disabled=pending;
- $("poweroff").disabled=pending||S.busy||st==="plotting";
+ $("poweroff").disabled=$("restart").disabled=pending||S.busy||st==="plotting";
  if(st==="plotting")$("off-msg").textContent="Pause the job first.";
  else if($("off-msg").textContent==="Pause the job first.")$("off-msg").textContent="";
 }
@@ -375,6 +383,10 @@ document.addEventListener("click",e=>{
  else if(tabName==="cut"&&b.dataset.cmd==="pen_down")body.settings={pen_pos_down:settings.cut_depth};
  act(()=>api("POST","/api/manual",body));
 });
+$("restart").onclick=()=>{
+ api("POST","/api/restart").then(()=>{$("off-msg").textContent="Restarting. Back in about 20 seconds.";poll()})
+  .catch(e=>{$("off-msg").textContent=e.message});
+};
 let offTimer=0;
 $("poweroff").onclick=()=>{
  const b=$("poweroff");

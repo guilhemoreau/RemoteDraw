@@ -38,6 +38,25 @@ class TestSettings(unittest.TestCase):
             validate({"reordering": 3})
         self.assertEqual(validate({"reordering": 4})["reordering"], 4)
 
+    def test_old_auto_rotate_setting_migrates(self):
+        import json, tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s.json"
+            p.write_text(json.dumps({"auto_rotate": False, "speed_pendown": 15}))
+            s = settings.load(p)
+            self.assertEqual((s["orientation"], s["speed_pendown"]), ("none", 15))
+            p.write_text(json.dumps({"auto_rotate": True, "speed_pendown": 15}))
+            self.assertEqual(settings.load(p)["orientation"], "auto")
+
+    def test_rotation_degrees(self):
+        self.assertEqual(settings.rotation({"orientation": "auto"}, 297, 420), 270)
+        self.assertEqual(settings.rotation({"orientation": "auto"}, 420, 297), 0)
+        self.assertEqual(settings.rotation({"orientation": "none"}, 297, 420), 0)
+        self.assertEqual(settings.rotation({"orientation": "right"}, 100, 50), 90)
+        self.assertEqual(settings.rotation({"orientation": "flip"}, 100, 50), 180)
+        self.assertEqual(settings.rotation({"orientation": "left"}, 100, 50), 270)
+
     def test_error_names_key(self):
         with self.assertRaisesRegex(ValueError, "accel"):
             validate({"accel": 500})
@@ -45,11 +64,12 @@ class TestSettings(unittest.TestCase):
     def test_to_args_flags(self):
         args = to_args(DEFAULTS)
         self.assertNotIn("--const_speed", args)
-        self.assertNotIn("--no_rotate", args)
+        self.assertNotIn("--no_rotate", args)  # orientation auto: axicli turns portrait pages
         i = args.index("--speed_pendown")
         self.assertEqual(args[i + 1], "25")
         self.assertIn("--const_speed", to_args(validate({"const_speed": True})))
-        self.assertIn("--no_rotate", to_args(validate({"auto_rotate": False})))
+        for o in ("none", "left", "right", "flip"):
+            self.assertIn("--no_rotate", to_args(validate({"orientation": o})))
 
     def test_to_options(self):
         o = settings.to_options(DEFAULTS)

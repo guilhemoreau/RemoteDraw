@@ -79,6 +79,47 @@ def with_size(data: bytes) -> bytes:
     return data[:m.start()] + tag + data[m.end():]
 
 
+_ATTR = lambda name: re.compile(rb'\s' + name + rb'\s*=\s*("[^"]*"|\'[^\']*\')')
+_CLOSE = re.compile(rb"</(?:svg:)?svg\s*>\s*$")
+
+
+def _num(v: float) -> str:
+    return f"{v:.6f}".rstrip("0").rstrip(".") or "0"
+
+
+def rotate_svg(data: bytes, degrees: int) -> bytes:
+    """Turn the whole page clockwise by 90, 180 or 270 degrees: swap the page size and wrap the
+    drawing in one transformed group, so the AxiDraw plots it turned. Text edits only, no re-serialising."""
+    degrees %= 360
+    root = _root(data)
+    m = _SVG_TAG.search(data)
+    close = _CLOSE.search(data)
+    size = svg_size_mm(data)
+    if not degrees or root is None or not m or not close or not size or m.group(0).endswith(b"/>"):
+        return data
+    parts = (root.get("viewBox") or "").replace(",", " ").split()
+    try:
+        x0, y0, vw, vh = (float(p) for p in parts) if len(parts) == 4 else (0.0, 0.0, size[0] * 96 / 25.4, size[1] * 96 / 25.4)
+    except ValueError:
+        return data
+    if degrees == 90:
+        matrix, box, page = (0, 1, -1, 0, vh + y0, -x0), (vh, vw), (size[1], size[0])
+    elif degrees == 180:
+        matrix, box, page = (-1, 0, 0, -1, vw + x0, vh + y0), (vw, vh), size
+    elif degrees == 270:
+        matrix, box, page = (0, -1, 1, 0, -y0, vw + x0), (vh, vw), (size[1], size[0])
+    else:
+        return data
+    tag = m.group(0)
+    for name in (rb"width", rb"height", rb"viewBox"):
+        tag = _ATTR(name).sub(b"", tag)
+    end = len(tag) - 1
+    tag = (tag[:end] + f' width="{page[0]:.3f}mm" height="{page[1]:.3f}mm" viewBox="0 0 {_num(box[0])} {_num(box[1])}"'.encode()
+           + tag[end:])
+    group = f'<g transform="matrix({",".join(_num(v) for v in matrix)})">'.encode()
+    return data[:m.start()] + tag + group + data[m.end():close.start()] + b"</g>" + data[close.start():]
+
+
 def parse_estimate(output: str):
     m = _ESTIMATE.search(output)
     if not m:
