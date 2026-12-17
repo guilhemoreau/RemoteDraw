@@ -11,8 +11,9 @@ html{-webkit-text-size-adjust:100%}
 body{margin:0;background:#fff;color:#000;font:400 15px/1.5 -apple-system,Helvetica,Arial,sans-serif}
 main{max-width:720px;margin:0 auto;padding:32px 24px 64px}
 [hidden]{display:none!important}
-header{display:flex;justify-content:space-between;align-items:baseline}
-h1,#status{font-size:15px;font-weight:700;margin:0}
+header{display:flex;justify-content:space-between;align-items:center}
+h1{font-size:15px;font-weight:700;margin:0}
+#status{font-size:12px;line-height:1;font-weight:400;border:1px solid #000;border-radius:999px;padding:4px 10px;white-space:nowrap}
 hr{border:0;border-top:1px solid #000;margin:16px 0}
 small,.meta{font-size:13px}
 button,input,select{font:inherit;color:#000;border-radius:0}
@@ -21,8 +22,9 @@ button.primary{background:#000;color:#fff}
 button.text{border:0;padding:0;background:none;text-decoration:underline;text-underline-offset:3px}
 button:disabled,input:disabled,select:disabled{opacity:.3;cursor:default}
 nav{display:flex;gap:24px}
-nav button{border:0;padding:0 0 4px;background:none;border-bottom:1px solid transparent}
-nav button[aria-selected=true]{border-bottom-color:#000;font-weight:700}
+nav button{border:0;padding:0 0 4px;background:none}
+nav button[aria-selected=true]{font-weight:700}
+nav button:focus:not(:focus-visible){outline:none}
 .stage{margin-top:24px}
 #frame{border:1px solid #000;height:min(50vh,420px);display:flex;align-items:center;justify-content:center;padding:16px;cursor:pointer;text-align:center}
 #frame.drag{background:#000;color:#fff}
@@ -59,6 +61,7 @@ nav button[aria-selected=true]{border-bottom-color:#000;font-weight:700}
 .row.wide{grid-template-columns:170px 1fr}
 .row label{font-size:15px}
 .row .hint{grid-column:2/-1;margin-top:-12px}
+.row .inline{display:flex;align-items:center;gap:12px}
 input[type=number]{width:72px;border:1px solid #000;padding:4px 6px;background:#fff}
 select{border:1px solid #000;padding:4px 6px;background:#fff;justify-self:start}
 input[type=checkbox]{accent-color:#000;width:16px;height:16px;justify-self:start;margin:0}
@@ -237,7 +240,7 @@ function build(list,host){
    if(testAs){const t=document.createElement("button");t.className="text test manual";t.textContent="Test";t.dataset.cmd="pen_down";t.dataset.key=key;t.dataset.as=testAs;if(testAs==="pen_pos_up")t.dataset.cmd="pen_up";row.appendChild(t);row.classList.add("has-test")}
   }else if(type==="number"||type==="float"){
    const st=type==="float"?step:1;
-   row.innerHTML=`${lab}<input type="number" id="${id}" min="${a}" max="${b}" step="${st}">${hintEl}`;
+   row.innerHTML=`${lab}<span class="inline"><input type="number" id="${id}" min="${a}" max="${b}" step="${st}">${hint?`<small>${hint}</small>`:""}</span>`;
    const n=row.querySelector("input");
    n.onchange=()=>{const v=+clampNum(n.value,a,b,type==="float"?0.01:0).toFixed(2);n.value=v;change(key,v)};
    set=v=>{n.value=v};
@@ -282,10 +285,7 @@ function placed(){
 }
 // clockwise turns of a w × h image placed at 0,0, matching the server's rotate_svg
 function turnMatrix(t,w,h){return t===90?`matrix(0,1,-1,0,${h},0)`:t===180?`matrix(-1,0,0,-1,${w},${h})`:t===270?`matrix(0,-1,1,0,0,${w})`:""}
-function sizeText(){
- const p=placed(),t=`${Math.round(S.width_mm)} × ${Math.round(S.height_mm)} mm`+(p.turn?` · turned ${p.turn===180?"upside down":p.turn===90?"right":"left"}`:"");
- return p.pw>SHEET[0]+0.5||p.ph>SHEET[1]+0.5?t+" · larger than A3: the faded part will not plot":t;
-}
+function sizeText(){return `${Math.round(S.width_mm)} × ${Math.round(S.height_mm)} mm`}
 function drawSheet(key){
  const p=placed(),[A,B]=SHEET;
  const href="/api/file?v="+encodeURIComponent(key);
