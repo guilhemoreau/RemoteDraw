@@ -28,14 +28,15 @@ nav button[aria-selected=true]{border-bottom-color:#000;font-weight:700}
 #frame.drag{background:#000;color:#fff}
 #frame.loaded{border-color:transparent;padding:0}
 #sheet{width:100%;height:100%}
-#sheet svg{width:100%;height:100%;display:block}
+#sheet svg{width:100%;height:100%;display:block;overflow:visible}
+#frame{overflow:hidden}
 #sheet .paper,#cutview .paper{fill:#fff;stroke:#000;stroke-width:1;vector-effect:non-scaling-stroke}
 #sheet .page{fill:none;stroke:#000;stroke-width:1;stroke-dasharray:2 3;vector-effect:non-scaling-stroke}
 #sheet .over{opacity:.15}
 #sheet .home{fill:#000}
 #cutview{width:100%;height:100%;touch-action:none;cursor:grab}
 #cutview:active{cursor:grabbing}
-#cutview svg{width:100%;height:100%;display:block}
+#cutview svg{width:100%;height:100%;display:block;overflow:visible}
 #cutview polyline{fill:none;stroke:#000;vector-effect:non-scaling-stroke;stroke-linejoin:round}
 #cutview .line polyline{stroke-width:.75}
 #cutview .knife polyline{stroke-width:2;stroke-linecap:round;stroke-dasharray:0 4}
@@ -286,12 +287,12 @@ function sizeText(){
  return p.pw>SHEET[0]+0.5||p.ph>SHEET[1]+0.5?t+" · larger than A3: the faded part will not plot":t;
 }
 function drawSheet(key){
- const p=placed(),[A,B]=SHEET,W=Math.max(A,p.pw),H=Math.max(B,p.ph);
+ const p=placed(),[A,B]=SHEET;
  const href="/api/file?v="+encodeURIComponent(key);
  const tf=p.turn?` transform="${turnMatrix(p.turn,p.w,p.h)}"`:"";
  const img=`<image href="${href}" width="${p.w}" height="${p.h}" preserveAspectRatio="none"${tf}/>`;
  const big=p.pw>A+0.5||p.ph>B+0.5,small=p.pw<A-0.5||p.ph<B-0.5;
- $("sheet").innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-PAD} ${-PAD} ${W+2*PAD} ${H+2*PAD}" role="img" aria-label="Drawing on an A3 sheet">`+
+ $("sheet").innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-PAD} ${-PAD} ${A+2*PAD} ${B+2*PAD}" role="img" aria-label="Drawing on an A3 sheet">`+
   `<defs><clipPath id="a3"><rect width="${A}" height="${B}"/></clipPath></defs>`+
   `<rect class="paper" width="${A}" height="${B}"/>`+
   (big?`<g class="over">${img}</g>`:"")+
@@ -405,10 +406,10 @@ function loadCutView(key){
  fetch("/api/file?kind=preview&v="+encodeURIComponent(key)).then(r=>r.ok?r.text():"").then(t=>{
   if(!t)return;
   cv.innerHTML=t;
-  const s=cutSvg(),pg=s.getAttribute("viewBox").split(" ").map(Number);
+  const s=cutSvg();
   const r=document.createElementNS("http://www.w3.org/2000/svg","rect");
   r.setAttribute("class","paper");r.setAttribute("width",SHEET[0]);r.setAttribute("height",SHEET[1]);s.prepend(r);
-  const nb=[-PAD,-PAD,Math.max(SHEET[0],pg[2])+2*PAD,Math.max(SHEET[1],pg[3])+2*PAD];
+  const nb=[-PAD,-PAD,SHEET[0]+2*PAD,SHEET[1]+2*PAD]; // framed on the sheet, whatever the page size
   const same=vb0&&nb.every((v,i)=>Math.abs(v-vb0[i])<1e-6);
   vb0=nb;if(!same)vb=[...nb];
   applyVB();
