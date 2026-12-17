@@ -89,7 +89,7 @@ class RunnerTest(unittest.TestCase):
         r.manual("pen_up")
         wait_for(r, lambda s: not s["busy"])
         log = (self.dir / "commands.log").read_text()
-        self.assertIn("--progress", log)
+        self.assertIn("--speed_pendown", log)
         self.assertIn("100%", log)
         self.assertIn("raise_pen", log)
         self.assertIn("exit=0", log)
@@ -234,11 +234,34 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaises(Busy):
             r.cancel()
 
-    def test_progress_unknown_until_axicli_reports(self):
+    def test_progress_unknown_without_estimate(self):
         r = self.ready("slowstart")
+        r.st["estimate_s"] = None
         r.plot()
         st = wait_for(r, lambda s: s["state"] == "plotting")
         self.assertIsNone(st["progress"])
+        end = time.time() + 5
+        while not self.plot_calls() and time.time() < end:
+            time.sleep(0.02)
+        self.assertIn("--progress", self.plot_calls()[-1])  # axicli sizes its own bar
+
+    def test_progress_from_time_with_estimate(self):
+        r = self.ready("slowstart")  # prints no progress of its own
+        r.plot()
+        wait_for(r, lambda s: s["state"] == "plotting")
+        time.sleep(0.8)
+        st = r.state()
+        self.assertGreater(st["progress"], 5)  # 0.8 s of a 7.234 s estimate
+        self.assertLess(st["progress"], 20)
+
+    def test_resume_skips_dry_run(self):
+        self.paused()
+        r = self.runners[-1]
+        os.environ["FAKE_AXICLI"] = "done"
+        r.resume()
+        wait_for(r, lambda s: s["state"] == "done")
+        argv = [c for c in self.calls() if "res_plot" in c][-1]
+        self.assertNotIn("--progress", argv)
 
     def test_initial_empty(self):
         self.assertEqual(self.runner().state()["state"], "empty")
@@ -285,7 +308,7 @@ class RunnerTest(unittest.TestCase):
         st = wait_for(r, lambda s: s["state"] == "done")
         self.assertEqual(st["progress"], 100)
         argv = self.plot_calls()[-1]
-        self.assertIn("--progress", argv)
+        self.assertNotIn("--progress", argv)  # estimate known: no dry run before moving
         self.assertTrue(argv[argv.index("-o") + 1].endswith("resume.tmp"))
 
     def test_plot_uses_settings(self):

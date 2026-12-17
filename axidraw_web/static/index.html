@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AxiDraw</title>
+<title>RemoteDraw</title>
 <style>
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -96,7 +96,7 @@ h2:first-child{margin-top:0}
 <body>
 <main>
 <div id="head">
-<header><h1>AxiDraw</h1><span id="status">…</span></header>
+<header><h1>RemoteDraw</h1><span id="status">…</span></header>
 <hr>
 <nav role="tablist">
  <button role="tab" id="tab-plot" data-tab="plot">Plot</button>
@@ -170,7 +170,7 @@ const DEFAULTS={speed_pendown:25,speed_penup:75,accel:75,model:1,copies:1,page_d
 // [key, label, type, a, b, hint, test-as]  type: range | number | float | select | check
 const GROUPS={
  "sec-place":[
-  ["orientation","Orientation","select",[["auto","Auto: portrait turned left"],["none","As drawn"],["right","Turn right 90°"],["left","Turn left 90°"],["flip","Upside down"]]],
+  ["orientation","Orientation","select",[["auto","Auto"],["none","As drawn"],["right","Turn right"],["left","Turn left"],["flip","Upside down"]]],
  ],
  "sec-plot":[
   ["speed_pendown","Drawing speed","range",1,100],

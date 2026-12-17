@@ -33,7 +33,7 @@ def main(argv=None):
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    print(f"AxiDraw web UI on http://{args.host}:{args.port}/", flush=True)
+    print(f"RemoteDraw on http://{args.host}:{args.port}/", flush=True)
     server.serve_forever()
     server.server_close()
     return 0

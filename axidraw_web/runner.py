@@ -150,6 +150,9 @@ class Runner:
             if self.st["state"] == "plotting" and self.started_at:
                 elapsed += time.time() - self.started_at
             out["elapsed_s"] = round(elapsed)
+            est = self._estimate()
+            if self.st["state"] == "plotting" and out["progress"] is None and est:
+                out["progress"] = min(99, int(100 * elapsed / est))
             out["busy"] = self.kind == "task"
             out["background"] = self.kind == "background" or bool(self.bg_steps)
             out["busy_label"] = self.label if self.kind in ("task", "background") else ""
@@ -439,10 +442,17 @@ class Runner:
         self.started_at = time.time()
         self.pause_requested = False
         self.cancel_requested = False
-        self.st.update(state="plotting", message="", progress=None)  # unknown until axicli reports
-        tail = settings_mod.to_args(self.settings, self.st["mode"]) + ["--progress", "-o", str(self.resume_tmp)]
+        self.st.update(state="plotting", message="", progress=None)
+        tail = settings_mod.to_args(self.settings, self.st["mode"]) + ["-o", str(self.resume_tmp)]
+        # --progress makes axicli simulate the whole remaining plot before moving (minutes on the Pi);
+        # with an estimate the bar is drawn from elapsed time instead
+        if not self._estimate():
+            tail.append("--progress")
         self._spawn("plot", "", args + tail, self._job_exit)
         self._save()
+
+    def _estimate(self):
+        return self.st["cut_estimate_s"] if self.st["mode"] == "cut" else self.st["estimate_s"]
 
     def _job_exit(self, code, out):
         state, message = classify_exit(code, out)
