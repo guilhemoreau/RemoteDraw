@@ -79,11 +79,14 @@ h2:first-child{margin-top:0}
 .row .test{justify-self:start}
 @media (min-width:960px){
  /* The A3 sheet spans exactly from the line under the menu to the line above Plot:
-    --head is the bottom of the first line, --bar the room kept for the run block, --sheet the distance between the lines. */
+    --head is the bottom of the first line, --bar the room kept for the run block, --sheet the distance between the lines.
+    The settings column is half the sheet's width (420px at least) and the gap is fixed, so the page keeps the same
+    proportions in any window; spare width goes to the outer margins. */
  body{container-type:inline-size}
- main{--c1:max(420px,calc((100cqw - 176px)/3));--head:134px;--bar:152px;
-  --sheet:round(down,min(calc((100cqw - 128px - var(--c1))*297/420),calc(100vh - var(--head) - var(--bar))),1px);
-  max-width:none;min-height:100vh;display:grid;grid-template-columns:var(--c1) minmax(0,1fr);grid-template-rows:auto auto var(--bar);align-content:start;column-gap:48px;padding:32px 40px 0}
+ main{--head:134px;--bar:152px;
+  --sheet:round(down,min(calc((100cqw - 128px)*2/3*297/420),calc((100cqw - 548px)*297/420),calc(100vh - var(--head) - var(--bar))),1px);
+  --sw:calc(var(--sheet)*420/297);--c1:round(max(420px,calc(var(--sw)/2)),1px);
+  max-width:none;min-height:100vh;display:grid;grid-template-columns:var(--c1) var(--sw);grid-template-rows:auto auto var(--bar);align-content:start;justify-content:center;column-gap:48px;padding:32px 40px 0}
  #head{grid-column:1;grid-row:1}
  #head header{height:24px}
  #head nav{height:28px;align-items:center}
@@ -102,7 +105,7 @@ h2:first-child{margin-top:0}
  .run .zoom{grid-column:2;grid-row:2;margin-top:16px}
  .run .actions{grid-column:3;grid-row:2}
  #msg{grid-column:2/4;grid-row:3;text-align:right}
- .stage{grid-column:2;grid-row:2;margin:-1px 0 0;position:sticky;top:32px;align-self:start}
+ .stage{grid-column:2;grid-row:2;margin:-1px -.5px 0;position:sticky;top:32px;align-self:start}
  #frame{height:calc(var(--sheet) + 1px)}
 }
 @media (min-width:960px) and (max-width:1399px){#legend{display:none}}
