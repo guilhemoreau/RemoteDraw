@@ -74,10 +74,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;heigh
 input[type=range]::-moz-range-thumb{width:12px;height:12px;background:#000;border:0;border-radius:0}
 .tools{display:flex;flex-wrap:wrap;gap:24px;align-items:center;padding:8px 0}
 .tools .label{width:162px}
-.row.has-test{grid-template-columns:170px 1fr 72px 40px}
 h2{font-size:13px;font-weight:700;margin:24px 0 4px}
 h2:first-child{margin-top:0}
-.row .test{justify-self:start}
 @media (min-width:960px){
  /* The A3 sheet spans exactly from the line under the menu to the line above Plot:
     --head is the bottom of the first line, --bar the room kept for the run block, --sheet the distance between the lines.
@@ -118,7 +116,6 @@ h2:first-child{margin-top:0}
  .row{grid-template-columns:1fr 72px}
  .row label{grid-column:1/-1}
  .row.wide{grid-template-columns:1fr}
- .row.has-test{grid-template-columns:1fr 72px 40px}
  .row .hint{grid-column:1/-1;margin-top:-8px}
  .tools .label{width:100%}
  .info{grid-template-columns:minmax(0,1fr) auto}
@@ -205,7 +202,7 @@ h2:first-child{margin-top:0}
 <script>
 "use strict";
 const DEFAULTS={speed_pendown:25,speed_penup:75,accel:75,model:1,copies:1,page_delay:15,pen_pos_up:60,pen_pos_down:30,pen_rate_raise:75,pen_rate_lower:50,pen_delay_up:0,pen_delay_down:0,const_speed:false,reordering:0,orientation:"auto",penlift:1,cut_type:"auto",cut_passes:1,cut_speed:15,cut_depth:20,blade_offset:0.25,cut_overlap:2};
-// [key, label, type, a, b, hint, test-as]  type: range | number | float | select | check
+// [key, label, type, a, b, hint, step]  type: range | number | float | select | check
 const GROUPS={
  "sec-place":[
   ["orientation","Orientation","select",[["auto","Auto"],["none","As drawn"],["right","Turn right"],["left","Turn left"],["flip","Upside down"]]],
@@ -221,7 +218,7 @@ const GROUPS={
   ["cut_type","Cut","select",[["auto","Shapes and holes"],["shapes","Shapes only"],["holes","Holes only"]],null,"Shapes and holes: inner outlines are holes, cut first."],
   ["cut_passes","Passes","number",1,10,"More passes for thick card"],
   ["cut_speed","Cutting speed","range",1,100],
-  ["cut_depth","Knife depth","range",0,100,null,"pen_pos_down"],
+  ["cut_depth","Knife depth","range",0,100],
  ],
  "adv-pen":[
   ["pen_pos_up","Pen up height","range",0,100],
@@ -234,8 +231,8 @@ const GROUPS={
   ["reordering","Path order","select",[[0,"Join touching ends"],[1,"Join and reorder for speed"],[2,"Join, reorder and reverse"],[4,"Keep file order"]],null,"Join: ends closer than 0.15 mm are drawn without lifting the pen."],
  ],
  "adv-cut":[
-  ["blade_offset","Blade offset","float",0,2,"Millimetres from holder axis to blade tip",null,0.05],
-  ["cut_overlap","Overlap","float",0,20,"Millimetres cut again at the end of each outline",null,0.5],
+  ["blade_offset","Blade offset","float",0,2,"Millimetres from holder axis to blade tip",0.05],
+  ["cut_overlap","Overlap","float",0,20,"Millimetres cut again at the end of each outline",0.5],
  ],
  "adv-machine":[
   ["model","Model","select",[[1,"A4 / V3 / SE-A4"],[2,"A3 / V3 / SE-A3"],[3,"V3 XLX"],[4,"MiniKit"],[5,"SE/A1"],[6,"SE/A2"],[7,"V3/B6"]]],
@@ -259,7 +256,7 @@ function api(method,path,body,headers){
 // ---- settings form ----
 function clampNum(v,a,b,step){v=Math.min(b,Math.max(a,+v||0));return step?Math.round(v/step)*step:Math.round(v)}
 function build(list,host){
- for(const [key,label,type,a,b,hint,testAs,step] of list){
+ for(const [key,label,type,a,b,hint,step] of list){
   const row=document.createElement("div");row.className="row wide";
   const id="s-"+key,lab=`<label for="${id}">${label}</label>`,hintEl=hint?`<small class="hint">${hint}</small>`:"";
   let set,els;
@@ -270,7 +267,6 @@ function build(list,host){
    r.oninput=()=>{n.value=r.value;change(key,+r.value)};
    n.onchange=()=>{const v=clampNum(n.value,a,b);n.value=r.value=v;change(key,v)};
    set=v=>{r.value=n.value=v};
-   if(testAs){const t=document.createElement("button");t.className="text test manual";t.textContent="Test";t.dataset.cmd="pen_down";t.dataset.key=key;t.dataset.as=testAs;if(testAs==="pen_pos_up")t.dataset.cmd="pen_up";row.appendChild(t);row.classList.add("has-test")}
   }else if(type==="number"||type==="float"){
    const st=type==="float"?step:1;
    row.innerHTML=`${lab}<span class="inline"><input type="number" id="${id}" min="${a}" max="${b}" step="${st}">${hint?`<small>${hint}</small>`:""}</span>`;
@@ -415,8 +411,7 @@ $("b-cancel").onclick=()=>act(()=>api("POST","/api/cancel"));
 document.addEventListener("click",e=>{
  const b=e.target.closest(".manual");if(!b)return;
  const body={cmd:b.dataset.cmd};
- if(b.dataset.key)body.settings={[b.dataset.as]:settings[b.dataset.key]};
- else if(tabName==="cut"&&b.dataset.cmd==="pen_down")body.settings={pen_pos_down:settings.cut_depth};
+ if(tabName==="cut"&&b.dataset.cmd==="pen_down")body.settings={pen_pos_down:settings.cut_depth};
  act(()=>api("POST","/api/manual",body));
 });
 $("restart").onclick=()=>{
