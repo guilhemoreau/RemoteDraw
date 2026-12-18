@@ -31,8 +31,8 @@ exit
 **3. Deploy RemoteDraw from your computer.**
 
 ```sh
-git clone git@github.com:guilhemoreau/axidraw.local.git
-cd axidraw.local
+git clone git@github.com:guilhemoreau/RemoteDraw.git
+cd RemoteDraw
 ./deploy/deploy.sh
 ```
 
