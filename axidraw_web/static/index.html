@@ -28,15 +28,15 @@ nav button:focus:not(:focus-visible){outline:none}
 .stage{margin-top:24px}
 #frame{border:1px solid #000;height:min(50vh,420px);display:flex;align-items:center;justify-content:center;padding:16px;cursor:pointer;text-align:center}
 #frame.drag{background:#000;color:#fff}
-#frame.loaded{border-color:transparent;padding:0}
+#frame.loaded{border:0;padding:.5px}
 #sheet{width:100%;height:100%}
 #sheet svg{width:100%;height:100%;display:block;overflow:visible}
-#frame{overflow:hidden}
+.stage{clip-path:inset(-6px)}
 #sheet .paper,#cutview .paper{fill:#fff;stroke:#000;stroke-width:1;vector-effect:non-scaling-stroke}
 #sheet .page{fill:none;stroke:#000;stroke-width:1;stroke-dasharray:2 3;vector-effect:non-scaling-stroke}
 #sheet .over{opacity:.15}
 #sheet .home{fill:#000}
-#cutview{width:100%;height:100%;touch-action:none;cursor:grab}
+#cutview{width:100%;height:100%;clip-path:inset(-6px);touch-action:none;cursor:grab}
 #cutview:active{cursor:grabbing}
 #cutview svg{width:100%;height:100%;display:block;overflow:visible}
 #cutview polyline{fill:none;stroke:#000;vector-effect:non-scaling-stroke;stroke-linejoin:round}
@@ -45,13 +45,14 @@ nav button:focus:not(:focus-visible){outline:none}
 .zoom{display:flex;gap:16px;align-items:center;margin-top:8px;min-height:22px}
 #legend{margin:0 0 0 auto}
 .zoom span{min-width:40px;text-align:center}
-.info{margin-top:24px}
+.controls{padding-top:16px}
+.info{margin-top:auto;padding:24px 0 16px}
 .info p{margin:0}
 .info #fname{font-weight:700;word-break:break-word}
-.info button{margin-top:16px}
+.info button{margin-top:8px}
 .actions{display:flex;gap:16px;align-items:center;margin-top:24px;min-height:42px}
 .progress{display:flex;align-items:center;gap:16px;margin-top:16px}
-.run{border-top:1px solid #000;margin-top:24px;background:#fff}
+.run{border-top:1px solid #000;background:#fff}
 .run .actions{margin-top:16px}
 .run .progress{margin-top:20px}
 .track{flex:1;border-top:1px solid #000;position:relative;height:0}
@@ -77,14 +78,23 @@ h2{font-size:13px;font-weight:700;margin:24px 0 4px}
 h2:first-child{margin-top:0}
 .row .test{justify-self:start}
 @media (min-width:960px){
- main{max-width:none;display:grid;grid-template-columns:minmax(420px,1fr) 1fr 1fr;grid-template-rows:auto 1fr;column-gap:48px;padding:32px 40px}
+ /* The A3 sheet spans exactly from the line under the menu to the line above Plot:
+    --head is the bottom of the first line, --bar the room kept for the run block, --sheet the distance between the lines. */
+ body{container-type:inline-size}
+ main{--c1:max(420px,calc((100cqw - 176px)/3));--head:134px;--bar:152px;
+  --sheet:round(down,min(calc((100cqw - 128px - var(--c1))*297/420),calc(100vh - var(--head) - var(--bar))),1px);
+  max-width:none;min-height:100vh;display:grid;grid-template-columns:var(--c1) minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:48px;padding:32px 40px 0}
  #head{grid-column:1;grid-row:1}
+ #head header{height:24px}
+ #head nav{height:28px;align-items:center}
+ #head nav button{padding:0}
+ #head hr:last-child{margin-bottom:0}
  #sec-job,#sec-advanced{grid-column:1;grid-row:2}
- main{min-height:100vh}
- #sec-job:not([hidden]){display:flex;flex-direction:column}
- .run{margin-top:auto;position:sticky;bottom:0;padding-bottom:16px}
- .stage{grid-column:2/4;grid-row:1/3;margin:0;position:sticky;top:32px;align-self:start;height:calc(100vh - 64px);display:flex;flex-direction:column}
- #frame{height:auto;flex:1;min-height:0}
+ #sec-advanced{padding:16px 0 32px}
+ .controls{display:flex;flex-direction:column;min-height:calc(var(--sheet) - 1px)}
+ .run{position:sticky;bottom:0;padding-bottom:16px}
+ .stage{grid-column:2;grid-row:2;margin:-1px 0 0;position:sticky;top:32px;align-self:start;height:calc(100vh - var(--head))}
+ #frame{height:calc(var(--sheet) + 1px)}
 }
 @media (max-width:959px){main[data-tab=advanced] .stage{display:none}}
 @media (max-width:560px){
@@ -124,15 +134,8 @@ h2:first-child{margin-top:0}
 </section>
 
 <section id="sec-job">
- <div class="info">
-  <p id="fname"></p>
-  <p id="size" class="meta"></p>
-  <p id="stats" class="meta"></p>
-  <p id="estimate" class="meta"></p>
-  <button class="text" id="replace" hidden>Replace file</button>
- </div>
  <input type="file" id="file" accept=".svg,image/svg+xml" hidden>
- <hr>
+ <div class="controls">
  <div id="sec-place"></div>
  <div id="sec-plot"></div>
  <div id="sec-cut" hidden></div>
@@ -143,6 +146,14 @@ h2:first-child{margin-top:0}
   <button class="text manual" data-cmd="pen_down">Down</button>
   <button class="text manual" data-cmd="motors_off">Motors off</button>
   <button class="text manual" data-cmd="home">Home</button>
+ </div>
+ <div class="info">
+  <p id="fname"></p>
+  <p id="size" class="meta"></p>
+  <p id="stats" class="meta"></p>
+  <p id="estimate" class="meta"></p>
+  <button class="text" id="replace" hidden>Replace file</button>
+ </div>
  </div>
  <div class="run">
   <div class="progress" id="progress" hidden>
@@ -211,7 +222,7 @@ const GROUPS={
 };
 const WORDS={empty:"No file",ready:"Ready",paused:"Paused",done:"Done",error:"Error"};
 const IDLE=["ready","done","error"];
-const SHEET=[420,297],PAD=6; // A3 landscape, the largest sheet this AxiDraw takes; home is top left
+const SHEET=[420,297]; // A3 landscape, the largest sheet this AxiDraw takes; home is top left
 const $=id=>document.getElementById(id);
 let cutKey="",vb0=null,vb=null;
 let S={state:"empty"},settings={...DEFAULTS},pending=false,localMsg="",previewKey="",uploads=0,cutBuilds=0,wasCutReady=false,timer=0,saveTimer=0,dirty={},tabName="plot";
@@ -292,7 +303,7 @@ function drawSheet(key){
  const tf=p.turn?` transform="${turnMatrix(p.turn,p.w,p.h)}"`:"";
  const img=`<image href="${href}" width="${p.w}" height="${p.h}" preserveAspectRatio="none"${tf}/>`;
  const big=p.pw>A+0.5||p.ph>B+0.5,small=p.pw<A-0.5||p.ph<B-0.5;
- $("sheet").innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-PAD} ${-PAD} ${A+2*PAD} ${B+2*PAD}" role="img" aria-label="Drawing on an A3 sheet">`+
+ $("sheet").innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${A} ${B}" role="img" aria-label="Drawing on an A3 sheet">`+
   `<defs><clipPath id="a3"><rect width="${A}" height="${B}"/></clipPath></defs>`+
   `<rect class="paper" width="${A}" height="${B}"/>`+
   (big?`<g class="over">${img}</g>`:"")+
@@ -409,7 +420,7 @@ function loadCutView(key){
   const s=cutSvg();
   const r=document.createElementNS("http://www.w3.org/2000/svg","rect");
   r.setAttribute("class","paper");r.setAttribute("width",SHEET[0]);r.setAttribute("height",SHEET[1]);s.prepend(r);
-  const nb=[-PAD,-PAD,SHEET[0]+2*PAD,SHEET[1]+2*PAD]; // framed on the sheet, whatever the page size
+  const nb=[0,0,...SHEET]; // framed on the sheet, whatever the page size
   const same=vb0&&nb.every((v,i)=>Math.abs(v-vb0[i])<1e-6);
   vb0=nb;if(!same)vb=[...nb];
   applyVB();
