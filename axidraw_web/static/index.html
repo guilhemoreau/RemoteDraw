@@ -46,10 +46,9 @@ nav button:focus:not(:focus-visible){outline:none}
 #legend{margin:0 0 0 auto}
 .zoom span{min-width:40px;text-align:center}
 .controls{padding-top:16px}
-.info{margin-top:auto;padding:24px 0 16px}
+.info{display:grid;grid-template-columns:170px minmax(0,1fr) auto;gap:16px;align-items:start;padding:8px 0 16px}
 .info p{margin:0}
 .info #fname{font-weight:700;word-break:break-word}
-.info button{margin-top:8px}
 .actions{display:flex;gap:16px;align-items:center;margin-top:24px;min-height:42px}
 .progress{display:flex;align-items:center;gap:16px;margin-top:16px}
 .run{border-top:1px solid #000;background:#fff}
@@ -105,6 +104,8 @@ h2:first-child{margin-top:0}
  .row.has-test{grid-template-columns:1fr 72px 40px}
  .row .hint{grid-column:1/-1;margin-top:-8px}
  .tools .label{width:100%}
+ .info{grid-template-columns:minmax(0,1fr) auto}
+ .info .label{grid-column:1/-1;margin-bottom:-8px}
 }
 </style>
 </head>
@@ -147,11 +148,14 @@ h2:first-child{margin-top:0}
   <button class="text manual" data-cmd="motors_off">Motors off</button>
   <button class="text manual" data-cmd="home">Home</button>
  </div>
- <div class="info">
+ <div class="info" id="info" hidden>
+  <span class="label">File</span>
+  <div>
   <p id="fname"></p>
   <p id="size" class="meta"></p>
   <p id="stats" class="meta"></p>
   <p id="estimate" class="meta"></p>
+  </div>
   <button class="text" id="replace" hidden>Replace file</button>
  </div>
  </div>
@@ -327,6 +331,7 @@ function render(){
  $("cutview").hidden=$("zoom").hidden=$("legend").hidden=!showCut;
  if(has&&!cut){const key=`${S.filename}|${S.width_mm}|${S.height_mm}|${uploads}|${settings.orientation}`;if(key!==previewKey){drawSheet(key);previewKey=key}}
  if(showCut){const key=`${uploads}|${cutBuilds}`;if(key!==cutKey){cutKey=key;loadCutView(key)}}
+ $("info").hidden=!has;
  $("fname").textContent=has?S.filename:"";
  $("size").textContent=has&&S.width_mm?sizeText():"";
  const cs=S.cut_stats;
