@@ -54,7 +54,9 @@ PKG_ROOT = str(Path(__file__).resolve().parents[1])
 class Runner:
     def __init__(self, data_dir: Path, axicli: list, machine=None,
                  power_cmd=("sudo", "-n", "systemctl", "poweroff"), power_delay=1.0,
-                 restart_cmd=("sudo", "-n", "systemctl", "restart", "axidraw-web")):
+                 restart_cmd=("sudo", "-n", "systemctl", "restart", "axidraw-web"),
+                 connected=lambda: None):
+        self.connected = connected  # () -> True | False | None (unknown)
         self.machine = machine
         self.power_cmd, self.power_delay = list(power_cmd), power_delay
         self.restart_cmd = list(restart_cmd)
@@ -146,8 +148,10 @@ class Runner:
         settings_mod.write_json_atomic(self.dir / "state.json", {k: self.st[k] for k in PERSISTED})
 
     def state(self) -> dict:
+        connected = self.connected()
         with self.lock:
             out = dict(self.st)
+            out["connected"] = connected
             elapsed = out.pop("elapsed_base") or 0
             if self.st["state"] == "plotting" and self.started_at:
                 elapsed += time.time() - self.started_at

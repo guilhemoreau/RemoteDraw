@@ -6,7 +6,7 @@ import sys
 import threading
 from pathlib import Path
 
-from .machine import Machine
+from .machine import Machine, usb_connected
 from .runner import Runner
 from .server import make_server
 
@@ -21,7 +21,7 @@ def main(argv=None):
 
     machine = Machine()
     machine.warm()
-    runner = Runner(Path(args.data), shlex.split(args.axicli), machine=machine)
+    runner = Runner(Path(args.data), shlex.split(args.axicli), machine=machine, connected=usb_connected)
     server = make_server(runner, args.host, args.port)
 
     def stop(signum, frame):

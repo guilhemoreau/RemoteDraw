@@ -82,6 +82,16 @@ class RunnerTest(unittest.TestCase):
         wait_for(r, lambda s: s["state"] == "paused")
         return r
 
+    def test_state_reports_connection_live(self):
+        plugged = [False]
+        r = self.runner(connected=lambda: plugged[0])
+        self.assertIs(r.state()["connected"], False)
+        plugged[0] = True
+        self.assertIs(r.state()["connected"], True)
+
+    def test_connection_unknown_by_default(self):
+        self.assertIsNone(self.runner().state()["connected"])
+
     def test_commands_are_logged(self):
         r = self.ready("done")
         r.plot()

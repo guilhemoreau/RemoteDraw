@@ -5,11 +5,29 @@ once, in the background, then runs manual / res_home commands in-process in ~0.3
 Plots and cuts still run as axicli subprocesses (pause = SIGINT, crash isolation).
 """
 import threading
+from pathlib import Path
 
 MESSAGES = {
     101: "Failed to connect to AxiDraw.",
     104: "USB connection to AxiDraw lost.",
 }
+
+USB_ID = ("04d8", "fd92")  # EiBotBoard, the AxiDraw's controller
+
+
+def usb_connected(root="/sys/bus/usb/devices"):
+    """Is an AxiDraw plugged in? Reads the kernel's USB list, so the serial port is never opened and a
+    running plot is not disturbed. None when the system has no such list (not Linux)."""
+    root = Path(root)
+    if not root.is_dir():
+        return None
+    for vendor in root.glob("*/idVendor"):
+        try:
+            if (vendor.read_text().strip(), vendor.with_name("idProduct").read_text().strip()) == USB_ID:
+                return True
+        except OSError:  # unplugged while reading
+            continue
+    return False
 
 
 class Machine:

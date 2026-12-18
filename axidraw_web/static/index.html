@@ -315,7 +315,7 @@ function drawSheet(key){
 function render(){
  const st=S.state,lock=pending||S.busy,cut=tabName==="cut";
  const running=st==="plotting"?(S.progress==null?"Preparing file…":S.mode==="cut"?"Cutting":"Plotting"):null;
- $("status").textContent=S.busy?S.busy_label+"…":(running||WORDS[st]||st);
+ $("status").textContent=S.busy?S.busy_label+"…":S.connected===false?"Not connected":(running||WORDS[st]||st);
  const has=st!=="empty";
  // preview: original drawing on Plot, knife path on Cut
  if(S.cut_ready&&!wasCutReady)cutBuilds++;
@@ -359,7 +359,7 @@ function render(){
 function poll(){
  clearTimeout(timer);
  return api("GET","/api/state").then(s=>{S=s;render()}).catch(()=>{$("status").textContent="Offline"}).finally(()=>{
-  timer=setTimeout(poll,(S.state==="plotting"||S.busy||S.background||pending)?2000:10000);
+  timer=setTimeout(poll,(S.state==="plotting"||S.busy||S.background||pending)?2000:3000);
  });
 }
 function act(fn){
