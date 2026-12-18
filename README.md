@@ -33,7 +33,7 @@ exit
 **4. Deploy RemoteDraw from your computer.** The script asks for the name.
 
 ```sh
-git clone git@github.com:guilhemoreau/RemoteDraw.git
+git clone https://github.com/guilhemoreau/RemoteDraw.git
 cd RemoteDraw
 ./deploy/deploy.sh
 ```
@@ -90,5 +90,9 @@ python3 -m unittest discover -s tests
 | `deploy/` | deploy script and systemd service |
 | `demo/` | A3 test files |
 | `docs/` | design notes |
+
+## License
+
+Open source under the [MIT License](LICENSE). Built with [Claude Code](https://claude.com/claude-code).
 
 RemoteDraw is an independent project, not affiliated with Evil Mad Scientist or Bantam Tools.
