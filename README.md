@@ -2,7 +2,7 @@
 
 # RemoteDraw
 
-A small web interface for the [AxiDraw](https://axidraw.com) pen plotter, served by a Raspberry Pi. Plug the plotter into the Pi, open `http://axidraw.local` from any computer on the network, drop an SVG, press Plot.
+A small web interface for the [AxiDraw](https://axidraw.com) pen plotter, served by a Raspberry Pi. Plug the plotter into the Pi, open its address (`http://axidraw.local` by default) from any computer on the network, drop an SVG, press Plot.
 
 ![The Plot tab](docs/images/screenshot.png)
 
@@ -16,9 +16,11 @@ A small web interface for the [AxiDraw](https://axidraw.com) pen plotter, served
 
 You need an AxiDraw, a Raspberry Pi on your network, and a computer with `ssh` and `rsync`.
 
-**1. Prepare the Pi.** Write Raspberry Pi OS Lite to an SD card with [Raspberry Pi Imager](https://www.raspberrypi.com/software/). In its settings, set the hostname to `axidraw`, the user to `pi`, and turn on SSH with your public key. The user must be able to run `sudo` without a password.
+**1. Name your plotter.** The name becomes its address: `axidraw` gives `http://axidraw.local`. Keep that one if you have a single AxiDraw, or pick your own, such as `plotter-1`. Use letters, digits and hyphens. Every plotter on the network needs a different name.
 
-**2. Install the AxiDraw software on the Pi.**
+**2. Prepare the Pi.** Write Raspberry Pi OS Lite to an SD card with [Raspberry Pi Imager](https://www.raspberrypi.com/software/). In its settings, set the hostname to the name you chose, the user to `pi`, and turn on SSH with your public key. The user must be able to run `sudo` without a password.
+
+**3. Install the AxiDraw software on the Pi.** Replace `axidraw` with your name.
 
 ```sh
 ssh pi@axidraw.local
@@ -28,7 +30,7 @@ python3 -m venv --system-site-packages ~/axidraw-venv
 exit
 ```
 
-**3. Deploy RemoteDraw from your computer.**
+**4. Deploy RemoteDraw from your computer.** The script asks for the name.
 
 ```sh
 git clone git@github.com:guilhemoreau/RemoteDraw.git
@@ -36,9 +38,19 @@ cd RemoteDraw
 ./deploy/deploy.sh
 ```
 
-Open <http://axidraw.local>. The server starts by itself whenever the Pi is powered on. Run `deploy.sh` again to update it. For another hostname: `HOST=pi@other.local ./deploy/deploy.sh`.
+Open `http://<name>.local`. The server starts by itself whenever the Pi is powered on. Run `deploy.sh` again to update it.
 
 In **Advanced**, set **Model** to match your AxiDraw before the first plot: it sets the travel limits.
+
+### Several plotters
+
+Use one Pi per AxiDraw and repeat steps 1 to 3 for each, with its own name. Then install or update them all at once:
+
+```sh
+./deploy/deploy.sh plotter-1 plotter-2 plotter-3
+```
+
+Each plotter has its own page, and its name shows in the browser tab. Updating pauses a running plot; resume it from the page.
 
 > There is no login. Anyone on the network can use the plotter, so do not expose the Pi to the internet.
 
@@ -61,7 +73,7 @@ Sample files are in [`demo/`](demo). If something goes wrong, every command sent
 
 ## Later, maybe
 
-- **Several AxiDraws on one server.** RemoteDraw drives one plotter for now. With more than one, use a Raspberry Pi per AxiDraw, each with its own hostname.
+- **Several AxiDraws on one server.** For now each plotter needs its own Raspberry Pi, see [Several plotters](#several-plotters).
 
 ## Develop
 

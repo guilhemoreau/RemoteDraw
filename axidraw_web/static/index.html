@@ -201,6 +201,7 @@ h2:first-child{margin-top:0}
 
 <script>
 "use strict";
+document.title=location.hostname.replace(/\.local$/,"")+" · RemoteDraw"; // tells several plotters' tabs apart
 const DEFAULTS={speed_pendown:25,speed_penup:75,accel:75,model:1,copies:1,page_delay:15,pen_pos_up:60,pen_pos_down:30,pen_rate_raise:75,pen_rate_lower:50,pen_delay_up:0,pen_delay_down:0,const_speed:false,reordering:0,orientation:"auto",penlift:1,cut_type:"auto",cut_passes:1,cut_speed:15,cut_depth:20,blade_offset:0.25,cut_overlap:2};
 // [key, label, type, a, b, hint, step]  type: range | number | float | select | check
 const GROUPS={
