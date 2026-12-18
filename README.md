@@ -59,6 +59,10 @@ The pill at the top right shows the current state, or *Not connected* when the A
 
 Sample files are in [`demo/`](demo). If something goes wrong, every command sent to the plotter is logged on the Pi in `~/axidraw-data/commands.log`.
 
+## Later, maybe
+
+- **Several AxiDraws on one server.** RemoteDraw drives one plotter for now. With more than one, use a Raspberry Pi per AxiDraw, each with its own hostname.
+
 ## Develop
 
 Run it locally without a plotter, using the simulated one from the tests:
