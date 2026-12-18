@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="480" viewBox="0 0 1280 480">
+  <rect width="1280" height="480" fill="#fff"/>
+  <rect x="20" y="20" width="1240" height="440" fill="none" stroke="#000" stroke-width="40"/>
+  <circle cx="160" cy="160" r="60"/>
+  <text x="96" y="388" font-family="Helvetica Neue,Helvetica,Arial,sans-serif" font-size="88" font-weight="700" letter-spacing="-2">RemoteDraw</text>
+</svg>
