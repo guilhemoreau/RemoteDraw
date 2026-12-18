@@ -31,7 +31,7 @@ nav button:focus:not(:focus-visible){outline:none}
 #frame.loaded{border:0;padding:.5px}
 #sheet{width:100%;height:100%}
 #sheet svg{width:100%;height:100%;display:block;overflow:visible}
-.stage{clip-path:inset(-6px)}
+.stage{clip-path:inset(-6px -34px -12px -6px)}
 #sheet .paper,#cutview .paper{fill:#fff;stroke:#000;stroke-width:1;vector-effect:non-scaling-stroke}
 #sheet .page{fill:none;stroke:#000;stroke-width:1;stroke-dasharray:2 3;vector-effect:non-scaling-stroke}
 #sheet .over{opacity:.15}
@@ -46,14 +46,15 @@ nav button:focus:not(:focus-visible){outline:none}
 #legend{margin:0 0 0 auto}
 .zoom span{min-width:40px;text-align:center}
 .controls{padding-top:16px}
-.info{display:grid;grid-template-columns:170px minmax(0,1fr) auto;gap:16px;align-items:start;padding:8px 0 16px}
+.info{display:grid;grid-template-columns:170px minmax(0,1fr) auto;gap:16px;align-items:start;margin-top:auto;padding:24px 0 16px}
 .info p{margin:0}
 .info #fname{font-weight:700;word-break:break-word}
 .actions{display:flex;gap:16px;align-items:center;margin-top:24px;min-height:42px}
 .progress{display:flex;align-items:center;gap:16px;margin-top:16px}
-.run{border-top:1px solid #000;background:#fff}
+.run{border-top:1px solid #000}
 .run .actions{margin-top:16px}
 .run .progress{margin-top:20px}
+.run .tools{margin-top:8px}
 .track{flex:1;border-top:1px solid #000;position:relative;height:0}
 .fill{position:absolute;left:0;top:-2px;height:3px;background:#000;width:0;transition:width .4s linear}
 #msg{min-height:22px;margin:12px 0 0}
@@ -82,7 +83,7 @@ h2:first-child{margin-top:0}
  body{container-type:inline-size}
  main{--c1:max(420px,calc((100cqw - 176px)/3));--head:134px;--bar:152px;
   --sheet:round(down,min(calc((100cqw - 128px - var(--c1))*297/420),calc(100vh - var(--head) - var(--bar))),1px);
-  max-width:none;min-height:100vh;display:grid;grid-template-columns:var(--c1) minmax(0,1fr);grid-template-rows:auto 1fr;column-gap:48px;padding:32px 40px 0}
+  max-width:none;min-height:100vh;display:grid;grid-template-columns:var(--c1) minmax(0,1fr);grid-template-rows:auto auto var(--bar);align-content:start;column-gap:48px;padding:32px 40px 0}
  #head{grid-column:1;grid-row:1}
  #head header{height:24px}
  #head nav{height:28px;align-items:center}
@@ -90,11 +91,21 @@ h2:first-child{margin-top:0}
  #head hr:last-child{margin-bottom:0}
  #sec-job,#sec-advanced{grid-column:1;grid-row:2}
  #sec-advanced{padding:16px 0 32px}
- .controls{display:flex;flex-direction:column;min-height:calc(var(--sheet) - 1px)}
- .run{position:sticky;bottom:0;padding-bottom:16px}
- .stage{grid-column:2;grid-row:2;margin:-1px 0 0;position:sticky;top:32px;align-self:start;height:calc(100vh - var(--head))}
+ .controls{display:flex;flex-direction:column;min-height:var(--sheet)}
+ .run{grid-column:1/3;grid-row:1/4;align-self:end;height:var(--bar);position:sticky;bottom:0;border:0;
+  display:grid;grid-template-columns:var(--c1) minmax(0,1fr) auto;column-gap:48px;align-content:start;
+  background:linear-gradient(#fff,#fff) 0 0/var(--c1) 100% no-repeat}
+ .run::before{content:"";position:absolute;left:0;top:0;width:var(--c1);height:1px;background:#000}
+ .run .progress{grid-column:2/4;grid-row:1;margin-top:16px}
+ .run .tools{grid-column:1;grid-row:2;margin-top:16px;padding:0;gap:20px}
+ .run .tools .label{width:166px}
+ .run .zoom{grid-column:2;grid-row:2;margin-top:16px}
+ .run .actions{grid-column:3;grid-row:2}
+ #msg{grid-column:2/4;grid-row:3;text-align:right}
+ .stage{grid-column:2;grid-row:2;margin:-1px 0 0;position:sticky;top:32px;align-self:start}
  #frame{height:calc(var(--sheet) + 1px)}
 }
+@media (min-width:960px) and (max-width:1399px){#legend{display:none}}
 @media (max-width:959px){main[data-tab=advanced] .stage{display:none}}
 @media (max-width:560px){
  main{padding:20px 16px 48px}
@@ -140,14 +151,6 @@ h2:first-child{margin-top:0}
  <div id="sec-place"></div>
  <div id="sec-plot"></div>
  <div id="sec-cut" hidden></div>
- <hr>
- <div class="tools">
-  <span class="label" id="tool-label">Pen</span>
-  <button class="text manual" data-cmd="pen_up">Up</button>
-  <button class="text manual" data-cmd="pen_down">Down</button>
-  <button class="text manual" data-cmd="motors_off">Motors off</button>
-  <button class="text manual" data-cmd="home">Home</button>
- </div>
  <div class="info" id="info" hidden>
   <span class="label">File</span>
   <div>
@@ -159,19 +162,27 @@ h2:first-child{margin-top:0}
   <button class="text" id="replace" hidden>Replace file</button>
  </div>
  </div>
- <div class="run">
-  <div class="progress" id="progress" hidden>
-   <div class="track"><div class="fill" id="fill"></div></div>
-   <span id="pct" class="meta"></span><span id="elapsed" class="meta"></span>
-  </div>
-  <div class="actions">
-   <button class="primary" id="b-run" hidden>Plot</button>
-   <button id="b-pause" hidden>Pause</button>
-   <button class="primary" id="b-resume" hidden>Resume</button>
-   <button id="b-cancel" hidden>Cancel</button>
-  </div>
-  <p id="msg" class="meta" role="status"></p>
+</section>
+
+<section class="run" id="run">
+ <div class="progress" id="progress" hidden>
+  <div class="track"><div class="fill" id="fill"></div></div>
+  <span id="pct" class="meta"></span><span id="elapsed" class="meta"></span>
  </div>
+ <div class="tools">
+  <span class="label" id="tool-label">Pen</span>
+  <button class="text manual" data-cmd="pen_up">Up</button>
+  <button class="text manual" data-cmd="pen_down">Down</button>
+  <button class="text manual" data-cmd="motors_off">Motors off</button>
+  <button class="text manual" data-cmd="home">Home</button>
+ </div>
+ <div class="actions">
+  <button id="b-cancel" hidden>Cancel</button>
+  <button id="b-pause" hidden>Pause</button>
+  <button class="primary" id="b-resume" hidden>Resume</button>
+  <button class="primary" id="b-run" hidden>Plot</button>
+ </div>
+ <p id="msg" class="meta" role="status"></p>
 </section>
 
 <section id="sec-advanced" hidden>
@@ -306,7 +317,7 @@ function drawSheet(key){
  const tf=p.turn?` transform="${turnMatrix(p.turn,p.w,p.h)}"`:"";
  const img=`<image href="${href}" width="${p.w}" height="${p.h}" preserveAspectRatio="none"${tf}/>`;
  const big=p.pw>A+0.5||p.ph>B+0.5,small=p.pw<A-0.5||p.ph<B-0.5;
- $("sheet").innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${A} ${B}" role="img" aria-label="Drawing on an A3 sheet">`+
+ $("sheet").innerHTML=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${A} ${B}" preserveAspectRatio="xMaxYMin" role="img" aria-label="Drawing on an A3 sheet">`+
   `<defs><clipPath id="a3"><rect width="${A}" height="${B}"/></clipPath></defs>`+
   `<rect class="paper" width="${A}" height="${B}"/>`+
   (big?`<g class="over">${img}</g>`:"")+
@@ -421,7 +432,7 @@ function loadCutView(key){
  fetch("/api/file?kind=preview&v="+encodeURIComponent(key)).then(r=>r.ok?r.text():"").then(t=>{
   if(!t)return;
   cv.innerHTML=t;
-  const s=cutSvg();
+  const s=cutSvg();s.setAttribute("preserveAspectRatio","xMaxYMin");
   const r=document.createElementNS("http://www.w3.org/2000/svg","rect");
   r.setAttribute("class","paper");r.setAttribute("width",SHEET[0]);r.setAttribute("height",SHEET[1]);s.prepend(r);
   const nb=[0,0,...SHEET]; // framed on the sheet, whatever the page size
@@ -453,11 +464,16 @@ $("z-in").onclick=()=>zoomCenter(2);
 $("z-out").onclick=()=>zoomCenter(.5);
 $("z-fit").onclick=()=>{if(vb0){vb=[...vb0];applyVB()}};
 
+// zoom controls: under the preview on small screens, on the Plot line on desktop
+const wide=matchMedia("(min-width:960px)");
+function placeZoom(){if(wide.matches)$("run").insertBefore($("zoom"),document.querySelector(".run .actions"));else document.querySelector(".stage").append($("zoom"))}
+wide.addEventListener("change",placeZoom);placeZoom();
+
 // ---- tabs ----
 function tab(){
  const h=location.hash.slice(1);
  tabName=["cut","advanced"].includes(h)?h:"plot";
- document.querySelector("main").dataset.tab=tabName;$("sec-job").hidden=tabName==="advanced";$("sec-advanced").hidden=tabName!=="advanced";
+ document.querySelector("main").dataset.tab=tabName;$("sec-job").hidden=$("run").hidden=tabName==="advanced";$("sec-advanced").hidden=tabName!=="advanced";
  $("sec-plot").hidden=tabName!=="plot";$("sec-cut").hidden=tabName!=="cut";
  document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===tabName));
  if(tabName!=="advanced"&&tabName!==sentView){sentView=tabName;api("PUT","/api/view",{view:tabName}).then(d=>{S=d;render()}).catch(()=>{sentView=""})}
